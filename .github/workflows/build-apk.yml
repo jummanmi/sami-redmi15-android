@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: setup-java@v4
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
@@ -67,7 +67,7 @@ jobs:
           if [ -f sami-remote-config.json ]; then
             ASSETS="$ASSETS sami-remote-config.json"
           fi
-          gh release delete "$TAG" --yes >/dev/null 2>&1 || true
+          gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
           gh release create "$TAG" $ASSETS \
             --title "SAMI Redmi 15 $TAG" \
             --notes "Automated SAMI Redmi 15 Release ($TAG)" \
