@@ -39,20 +39,22 @@ class VoiceOutputManager(
 
     var speechRate: Float = 1.0f
     var voiceProfile: String = "Kore"
+    var preferredPhoneVoiceName: String = ""
     var activeEngineSummary: String = "ফোনের বাংলা কণ্ঠ ইঞ্জিন"
         private set
+    var onVoicesReady: ((List<String>) -> Unit)? = null
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .build()
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun pitchForProfile(): Float = when (voiceProfile) {
-        "Puck" -> 1.18f
+        "Puck" -> 1.24f
         "Charon" -> 0.84f
         "Fenrir" -> 0.76f
-        else -> 1.34f // Kore (তরুণী · স্পষ্ট উচ্চ পিচ)
+        else -> 1.38f // Kore (তরুণী · স্পষ্ট উচ্চ পিচ)
     }
 
     private fun rateForProfile(): Float = when (voiceProfile) {
@@ -71,8 +73,9 @@ class VoiceOutputManager(
                     tts.setLanguage(Locale.getDefault())
                 }
             }
-            applyVoiceSelection()
             ready = true
+            applyVoiceSelection()
+            mainHandler.post { onVoicesReady?.invoke(getAvailableBengaliVoiceNames()) }
             pendingUtterance?.let { (text, onStart, onDone) ->
                 pendingUtterance = null
                 speak(text, onStart, onDone)
@@ -85,16 +88,37 @@ class VoiceOutputManager(
         }
     }
 
+    fun getAvailableBengaliVoiceNames(): List<String> {
+        if (!ready) return emptyList()
+        val femaleHints = listOf("female", "woman", "girl", "-bnf", "-bdf", "-inf", "-bna", "-bdc", "tanisha", "nabanita", "kalpana")
+        return tts.voices
+            ?.filter { it.locale.language == "bn" }
+            ?.sortedWith(
+                compareByDescending<android.speech.tts.Voice> { v ->
+                    val n = v.name.lowercase()
+                    femaleHints.any { n.contains(it) }
+                }.thenBy { it.name }
+            )
+            ?.map { it.name }
+            ?.distinct()
+            .orEmpty()
+    }
+
     fun applyVoiceSelection() {
         if (!ready) return
         val preferMale = voiceProfile in setOf("Charon", "Fenrir")
         val voices = tts.voices?.filter { it.locale.language == "bn" }.orEmpty()
 
-        // Google TTS Bangla internal engine codes (plus descriptive names)
-        val femaleHints = listOf("female", "woman", "girl", "-ban", "-bdc", "-bnf", "-bnb", "-bna", "bdf", "inf", "tanisha", "nabanita", "kalpana")
-        val maleHints = listOf("male", "man", "-bdb", "-bdd", "-bnd", "-bnc", "bdm", "inm", "pradeep", "bashkar")
+        // Google TTS Bangla voice codes:
+        // -bnf / -bdf / -inf / -bna / -bdc are female voices; -ban / -bnm / -bdm / -inm / -bnd / -bnc are male/neutral
+        val femaleHints = listOf("female", "woman", "girl", "-bnf", "-bdf", "-inf", "-bna", "-bdc", "tanisha", "nabanita", "kalpana")
+        val maleHints = listOf("male", "man", "-ban", "-bnm", "-bdm", "-inm", "-bnd", "-bnc", "pradeep", "bashkar")
 
-        val chosen = if (preferMale) {
+        val manualChoice = preferredPhoneVoiceName.takeIf { it.isNotBlank() }?.let { pref ->
+            voices.firstOrNull { it.name == pref }
+        }
+
+        val chosen = manualChoice ?: if (preferMale) {
             voices.firstOrNull { v ->
                 val n = v.name.lowercase()
                 maleHints.any { n.contains(it) } && !n.contains("female")
@@ -111,9 +135,16 @@ class VoiceOutputManager(
 
         if (chosen != null) {
             runCatching { tts.voice = chosen }
-            activeEngineSummary = "অফলাইন ভয়েস: ${chosen.name} (${if (preferMale) "পুরুষ" else "তরুণী পিচ"})"
+            val chosenLower = chosen.name.lowercase()
+            val genderNote = when {
+                manualChoice != null -> "নির্বাচিত"
+                preferMale -> "পুরুষ"
+                femaleHints.any { chosenLower.contains(it) } -> "নারী ✓"
+                else -> "তরুণী পিচ (ফোনে নারী ভয়েস না থাকলে ইনস্টল করুন)"
+            }
+            activeEngineSummary = "অফলাইন ভয়েস: ${chosen.name} ($genderNote)"
         } else {
-            activeEngineSummary = "অফলাইন ভয়েস (${voiceProfile})"
+            activeEngineSummary = "অফলাইন ভয়েস ($voiceProfile)"
         }
         runCatching {
             tts.setPitch(pitchForProfile())
@@ -132,30 +163,38 @@ class VoiceOutputManager(
         val apiKey = apiKeyProvider().replace(Regex("\\s+"), "").trim()
         if (apiKey.isNotBlank()) {
             activeNeuralJob = scope.launch {
-                val pcmBytes = fetchGeminiTtsPcm(apiKey, text, voiceProfile)
-                if (pcmBytes != null && pcmBytes.isNotEmpty()) {
-                    activeEngineSummary = "Gemini AI ভয়েস ($voiceProfile)"
+                val ttsRes = fetchGeminiTtsAudio(apiKey, text, voiceProfile)
+                if (ttsRes.pcmBytes != null && ttsRes.pcmBytes.isNotEmpty()) {
+                    activeEngineSummary = "Gemini আসল AI কণ্ঠ ($voiceProfile) ✓"
                     withContext(Dispatchers.Main) { onStart() }
-                    playPcm24kMono(pcmBytes)
+                    playPcmMono(ttsRes.pcmBytes, ttsRes.sampleRate)
                     withContext(Dispatchers.Main) { onDone() }
                 } else {
                     withContext(Dispatchers.Main) {
-                        speakWithAndroidTts(text, onStart, onDone)
+                        speakWithAndroidTts(text, ttsRes.errorReason, onStart, onDone)
                     }
                 }
             }
             return
         }
 
-        speakWithAndroidTts(text, onStart, onDone)
+        speakWithAndroidTts(text, null, onStart, onDone)
     }
 
-    private fun speakWithAndroidTts(text: String, onStart: () -> Unit, onDone: () -> Unit) {
+    private fun speakWithAndroidTts(
+        text: String,
+        fallbackReason: String?,
+        onStart: () -> Unit,
+        onDone: () -> Unit
+    ) {
         if (!ready) {
             pendingUtterance = Triple(text, onStart, onDone)
             return
         }
         applyVoiceSelection()
+        if (!fallbackReason.isNullOrBlank()) {
+            activeEngineSummary = "$activeEngineSummary · ($fallbackReason)"
+        }
         tts.setPitch(pitchForProfile())
         tts.setSpeechRate(rateForProfile())
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -180,15 +219,21 @@ class VoiceOutputManager(
         }
     }
 
-    private fun fetchGeminiTtsPcm(apiKey: String, rawText: String, profile: String): ByteArray? {
+    private data class TtsAudioResult(
+        val pcmBytes: ByteArray?,
+        val sampleRate: Int = 24000,
+        val errorReason: String? = null
+    )
+
+    private fun fetchGeminiTtsAudio(apiKey: String, rawText: String, profile: String): TtsAudioResult {
         val cleanText = rawText.replace(Regex("[✓✕•]"), " ").trim().take(420)
-        if (cleanText.isBlank()) return null
+        if (cleanText.isBlank()) return TtsAudioResult(null, errorReason = "খালি লেখা")
 
         val styleHint = when (profile) {
-            "Puck" -> "Lively, cheerful young Bangladeshi woman speaking naturally in Bengali:"
-            "Charon" -> "Calm, deep Bangladeshi male assistant speaking clearly in Bengali:"
-            "Fenrir" -> "Confident, firm Bangladeshi male assistant speaking crisply in Bengali:"
-            else -> "Warm, sweet young Bangladeshi woman speaking expressively in natural Bengali:"
+            "Puck" -> "Lively, cheerful young Bangladeshi woman speaking naturally in Bengali"
+            "Charon" -> "Calm, deep Bangladeshi male assistant speaking clearly in Bengali"
+            "Fenrir" -> "Confident, firm Bangladeshi male assistant speaking crisply in Bengali"
+            else -> "Warm, sweet young Bangladeshi woman speaking expressively in natural Bengali"
         }
 
         val bodyJson = buildJsonObject {
@@ -196,7 +241,12 @@ class VoiceOutputManager(
                 add(buildJsonObject {
                     put("role", "user")
                     put("parts", buildJsonArray {
-                        add(buildJsonObject { put("text", "$styleHint $cleanText") })
+                        add(buildJsonObject {
+                            put("text", cleanText)
+                            put("speechMetadata", buildJsonObject {
+                                put("style", styleHint)
+                            })
+                        })
                     })
                 })
             })
@@ -212,32 +262,87 @@ class VoiceOutputManager(
             })
         }
 
-        val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent")
-            .addHeader("x-goog-api-key", apiKey)
-            .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
-            .build()
+        val ttsModels = listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")
+        var lastErr = "AI ভয়েস অনুপলব্ধ"
 
-        return try {
-            httpClient.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val raw = resp.body?.string().orEmpty()
-                val obj = json.parseToJsonElement(raw).jsonObject
-                val b64 = obj["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
-                    ?.get("content")?.jsonObject
-                    ?.get("parts")?.jsonArray?.firstOrNull()?.jsonObject
-                    ?.get("inlineData")?.jsonObject
-                    ?.get("data")?.jsonPrimitive?.contentOrNull
-                    ?: return null
-                Base64.decode(b64, Base64.DEFAULT)
+        for (ttsModel in ttsModels) {
+            val request = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$ttsModel:generateContent")
+                .addHeader("x-goog-api-key", apiKey)
+                .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+
+            try {
+                httpClient.newCall(request).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        lastErr = when (resp.code) {
+                            429 -> "AI TTS কোটা পূর্ণ (429)"
+                            401, 403 -> "API Key ভয়েস অনুমতি নেই"
+                            else -> "AI TTS HTTP ${resp.code}"
+                        }
+                        if (resp.code == 401 || resp.code == 403) {
+                            return TtsAudioResult(null, errorReason = lastErr)
+                        }
+                        continue
+                    }
+                    val obj = json.parseToJsonElement(raw).jsonObject
+                    val b64 = obj["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+                        ?.get("content")?.jsonObject
+                        ?.get("parts")?.jsonArray?.firstOrNull()?.jsonObject
+                        ?.get("inlineData")?.jsonObject
+                        ?.get("data")?.jsonPrimitive?.contentOrNull
+                    if (!b64.isNullOrBlank()) {
+                        val decoded = Base64.decode(b64, Base64.DEFAULT)
+                        val (pcm, rate) = extractPcmAndSampleRate(decoded)
+                        return TtsAudioResult(pcm, rate, null)
+                    }
+                }
+            } catch (_: Exception) {
+                lastErr = "অফলাইন/নেটওয়ার্ক ত্রুটি"
             }
-        } catch (_: Exception) {
-            null
         }
+        return TtsAudioResult(null, errorReason = lastErr)
     }
 
-    private fun playPcm24kMono(pcmBytes: ByteArray) {
-        val sampleRate = 24000
+    private fun extractPcmAndSampleRate(bytes: ByteArray): Pair<ByteArray, Int> {
+        if (bytes.size > 44 &&
+            bytes[0] == 'R'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == 'F'.code.toByte() &&
+            bytes[8] == 'W'.code.toByte() &&
+            bytes[9] == 'A'.code.toByte() &&
+            bytes[10] == 'V'.code.toByte() &&
+            bytes[11] == 'E'.code.toByte()
+        ) {
+            val sampleRate = readIntLe(bytes, 24).takeIf { it in 8000..48000 } ?: 24000
+            var offset = 12
+            while (offset + 8 <= bytes.size) {
+                val id = String(bytes, offset, 4, Charsets.US_ASCII)
+                val size = readIntLe(bytes, offset + 4)
+                val dataStart = offset + 8
+                if (id == "data" && size > 0 && dataStart < bytes.size) {
+                    val dataEnd = minOf(dataStart + size, bytes.size)
+                    return bytes.copyOfRange(dataStart, dataEnd) to sampleRate
+                }
+                if (size < 0) break
+                offset = dataStart + size + (size and 1)
+            }
+            return bytes.copyOfRange(44, bytes.size) to sampleRate
+        }
+        return bytes to 24000
+    }
+
+    private fun readIntLe(bytes: ByteArray, offset: Int): Int {
+        if (offset + 4 > bytes.size) return 0
+        return (bytes[offset].toInt() and 0xFF) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+    }
+
+    private fun playPcmMono(pcmBytes: ByteArray, sampleRate: Int) {
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,

@@ -42,6 +42,8 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
     val voiceProfile by vm.voiceProfile.collectAsState()
     val persona by vm.persona.collectAsState()
     val activeEngine by vm.activeVoiceEngine.collectAsState()
+    val phoneVoices by vm.availablePhoneVoices.collectAsState()
+    val selectedPhoneVoice by vm.selectedPhoneVoice.collectAsState()
     val apiKeyState by vm.apiKeyState.collectAsState()
     val messages by vm.messages.collectAsState()
     val speechRate by vm.ttsRate.collectAsState()
@@ -215,26 +217,51 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
             }
 
             Text(
-                text = if (apiKeyState.isNotBlank()) "বর্তমান ভয়েস ইঞ্জিন: Gemini আসল AI কণ্ঠ ($voiceProfile) ✓" else "বর্তমান ভয়েস ইঞ্জিন: $activeEngine",
+                text = "বর্তমান ভয়েস ইঞ্জিন: $activeEngine",
                 color = SamiColors.CyanGlow,
                 fontSize = 11.sp
             )
 
-            if (apiKeyState.isBlank()) {
+            if (phoneVoices.isNotEmpty()) {
                 Text(
-                    text = "নোট: অফলাইন মোডে ফোনের Google TTS বাংলা ভয়েস ব্যবহৃত হয়। ফোনে নারী কণ্ঠ না শোনা গেলে API Key দিলে আসল তরুণী AI কণ্ঠ পাবেন, অথবা নিচের বাটন থেকে Google TTS-এ বাংলা নারী ভয়েস নির্বাচন করুন।",
+                    text = "ফোনের ইনস্টল করা বাংলা ভয়েস (অফলাইন/ব্যাকআপ):",
                     color = SamiColors.TextMuted,
                     fontSize = 11.sp
                 )
-                OutlinedButton(onClick = {
-                    runCatching {
-                        context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = selectedPhoneVoice.isBlank(),
+                        onClick = { vm.setPhoneVoice("", preview = true) },
+                        label = { Text("স্বয়ংক্রিয়", fontSize = 11.sp) }
+                    )
+                    phoneVoices.take(8).forEach { vName ->
+                        val shortLabel = vName.removePrefix("bn-").removeSuffix("-local")
+                        FilterChip(
+                            selected = selectedPhoneVoice == vName,
+                            onClick = { vm.setPhoneVoice(vName, preview = true) },
+                            label = { Text(shortLabel, fontSize = 11.sp) }
+                        )
                     }
-                }) {
-                    Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("ফোনের TTS ভয়েস সেটিংস খুলুন", fontSize = 11.sp)
                 }
+            }
+
+            Text(
+                text = if (apiKeyState.isBlank()) {
+                    "নোট: API Key দিলে আসল তরুণী AI কণ্ঠ (Kore) পাবেন; আর অফলাইন ভয়েসে পুরুষ শোনা গেলে উপরের তালিকা থেকে অন্য কোড বা নিচের Google TTS থেকে নারী বাংলা ভয়েস ডাউনলোড করুন।"
+                } else {
+                    "নোট: AI কণ্ঠ কোটা পূর্ণ হলে ব্যাকআপ হিসেবে উপরের ফোনের বাংলা ভয়েস চলে।"
+                },
+                color = SamiColors.TextMuted,
+                fontSize = 11.sp
+            )
+            OutlinedButton(onClick = {
+                runCatching {
+                    context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }) {
+                Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("ফোনের Google TTS সেটিংস খুলুন", fontSize = 11.sp)
             }
         }
 

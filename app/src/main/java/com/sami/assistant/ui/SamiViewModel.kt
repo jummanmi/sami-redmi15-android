@@ -118,6 +118,12 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeVoiceEngine = MutableStateFlow("ফোনের বাংলা কণ্ঠ ইঞ্জিন")
     val activeVoiceEngine = _activeVoiceEngine.asStateFlow()
 
+    private val _availablePhoneVoices = MutableStateFlow<List<String>>(emptyList())
+    val availablePhoneVoices = _availablePhoneVoices.asStateFlow()
+
+    private val _selectedPhoneVoice = MutableStateFlow(vault.getString(SecureVault.KEY_PHONE_TTS_VOICE, ""))
+    val selectedPhoneVoice = _selectedPhoneVoice.asStateFlow()
+
     private val _apiTestResult = MutableStateFlow<Pair<Boolean, String>?>(null)
     val apiTestResult = _apiTestResult.asStateFlow()
 
@@ -163,6 +169,11 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
     ).apply {
         speechRate = initialTtsRate
         voiceProfile = _voiceProfile.value
+        preferredPhoneVoiceName = _selectedPhoneVoice.value
+        onVoicesReady = { list ->
+            _availablePhoneVoices.value = list
+            _activeVoiceEngine.value = activeEngineSummary
+        }
     }
 
     private val cameraMonitor = CameraPresenceMonitor(
@@ -464,6 +475,17 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setPhoneVoice(voiceName: String, preview: Boolean = true) {
+        _selectedPhoneVoice.value = voiceName
+        vault.putString(SecureVault.KEY_PHONE_TTS_VOICE, voiceName)
+        voiceOutput.preferredPhoneVoiceName = voiceName
+        voiceOutput.applyVoiceSelection()
+        _activeVoiceEngine.value = voiceOutput.activeEngineSummary
+        if (preview && _ttsEnabled.value) {
+            replaySpeech("হ্যালো স্যার, ফোনের এই বাংলা কণ্ঠটি সেট করা হয়েছে।")
+        }
+    }
+
     fun saveApiSettings(apiKey: String, model: String) {
         val cleanKey = apiKey.replace(Regex("\\s+"), "").trim()
         val cleanModel = if (model in GeminiProvider.AVAILABLE_MODELS) model else GeminiProvider.DEFAULT_MODEL
@@ -479,7 +501,12 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         saveApiSettings(cleanKey, model)
         viewModelScope.launch {
             _isTestingApi.value = true
-            _apiTestResult.value = geminiProvider.verifyApiKey(cleanKey, model)
+            val res = geminiProvider.verifyApiKey(cleanKey, model)
+            if (res.ok && res.workingModel != _selectedModel.value) {
+                _selectedModel.value = res.workingModel
+                vault.putString(SecureVault.KEY_GEMINI_MODEL, res.workingModel)
+            }
+            _apiTestResult.value = res.ok to res.message
             _isTestingApi.value = false
         }
     }

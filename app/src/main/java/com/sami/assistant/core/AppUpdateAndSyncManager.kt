@@ -25,12 +25,12 @@ import java.util.concurrent.TimeUnit
 
 @Serializable
 data class RemoteSyncConfig(
-    val configVersion: Int = 2,
+    val configVersion: Int = 3,
     val latestApkVersionCode: Int = BuildConfig.VERSION_CODE,
     val latestApkVersionName: String = BuildConfig.VERSION_NAME,
     val addressTitle: String = "স্যার",
-    val defaultModel: String = "gemini-2.5-flash",
-    val availableModels: List<String> = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"),
+    val defaultModel: String = "gemini-4-hydrogen",
+    val availableModels: List<String> = listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"),
     val greetingBn: String = "আসসালামু আলাইকুম, স্যার! আমি সামি। আপনার নির্দেশের অপেক্ষায় আছি।",
     val personaPrompts: Map<String, String> = emptyMap(),
     val quickCommands: List<String> = emptyList(),

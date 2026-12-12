@@ -139,9 +139,9 @@ fun ApiSettingsScreen(vm: SamiViewModel) {
                     onClick = { modelInput = m },
                     label = {
                         val suffix = when (m) {
-                            "gemini-2.5-flash" -> " (দ্রুতগতির · প্রস্তাবিত)"
-                            "gemini-2.5-flash-lite" -> " (অতি হালকা ও ফ্রি-ফ্রেন্ডলি)"
-                            else -> " (গভীর বিশ্লেষণ)"
+                            "gemini-4-hydrogen" -> " (সবচেয়ে স্মার্ট ও দ্রুত · প্রস্তাবিত)"
+                            "gemini-3.5-flash-lite" -> " (অতি হালকা ও ফ্রি-ফ্রেন্ডলি)"
+                            else -> " (দ্রুত ও স্থিতিশীল)"
                         }
                         Text("$m$suffix", fontSize = 12.sp)
                     }
@@ -392,7 +392,7 @@ fun AssistantSettingsScreen(vm: SamiViewModel) {
         Text("অ্যাসিস্ট্যান্ট ও অটো-আপডেট সেটিংস", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SamiColors.TextPrimary)
         Text("• ওয়েক-ওয়ার্ড: \"সামি\" (অপরিবর্তনীয়)", color = SamiColors.TextPrimary)
         Text("• প্রাথমিক ভাষা: বাংলা (বাংলাদেশ) · সম্বোধন: স্যার", color = SamiColors.TextPrimary)
-        Text("• বর্তমান অ্যাপ ভার্সন: v${BuildConfig.VERSION_NAME} (রিমোট কনফিগ v${remoteConfig?.configVersion ?: 2})", color = SamiColors.CyanGlow, fontSize = 13.sp)
+        Text("• বর্তমান অ্যাপ ভার্সন: v${BuildConfig.VERSION_NAME} (রিমোট কনফিগ v${remoteConfig?.configVersion ?: 3})", color = SamiColors.CyanGlow, fontSize = 13.sp)
         Text("• অফলাইন মোড: API Key না থাকলেও স্ক্রিন/টর্চ/ভলিউম/নোট/খসড়া কমান্ড কাজ করে", color = SamiColors.TextMuted, fontSize = 13.sp)
 
         Spacer(Modifier.height(4.dp))

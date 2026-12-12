@@ -41,19 +41,30 @@ class GeminiProvider(
         }.getOrDefault("")
     }
 
+    private fun resolveModels(): List<String> {
+        val remote = remoteConfigProvider()?.availableModels.orEmpty()
+            .filter {
+                it.startsWith("gemini-") &&
+                    !it.startsWith("gemini-1.5-") &&
+                    !it.startsWith("gemini-2.0-") &&
+                    !it.startsWith("gemini-2.5-")
+            }
+        return (remote + AVAILABLE_MODELS).distinct()
+    }
+
     private fun formatApiErrorBengali(statusCode: Int, model: String, googleMsg: String): String {
         val lower = googleMsg.lowercase()
         return when {
             lower.contains("api key not valid") || lower.contains("api_key_invalid") ->
-                "API Key-টি সঠিক নয়। Google AI Studio (aistudio.google.com/apikey) থেকে সম্পূর্ণ Key কপি করে দিন।"
+                "API Key-টি সঠিক নয়। Google AI Studio (aistudio.google.com/apikey) থেকে সম্পূর্ণ Key কপি করে দিন।"
             lower.contains("location is not supported") ->
-                "আপনার বর্তমান নেটওয়ার্ক লোকেশন থেকে Gemini API সমর্থিত নয়।"
+                "আপনার বর্তমান নেটওয়ার্ক লোকেশন থেকে Gemini API সমর্থিত নয়।"
             lower.contains("referer") || lower.contains("restricted") || lower.contains("permission") || statusCode == 403 ->
-                "এই API Key-তে সীমাবদ্ধতা (Restriction) দেওয়া আছে বা Generative Language API চালু নেই।"
+                "এই API Key-তে সীমাবদ্ধতা (Restriction) দেওয়া আছে বা Generative Language API চালু নেই।"
             statusCode == 429 || lower.contains("quota") || lower.contains("resource_exhausted") ->
-                "ফ্রি-টিয়ার কোটা পূর্ণ হয়েছে (429)। কিছুক্ষণ পর চেষ্টা করুন অথবা gemini-2.5-flash-lite নির্বাচন করুন।"
+                "ফ্রি-টিয়ার কোটা পূর্ণ হয়েছে (429)। কিছুক্ষণ পর চেষ্টা করুন অথবা gemini-3.5-flash-lite নির্বাচন করুন।"
             statusCode == 404 ->
-                "নির্বাচিত মডেল '$model' পাওয়া যায়নি। gemini-2.5-flash নির্বাচন করুন।"
+                "নির্বাচিত মডেল '$model' সক্রিয় নয়। অনুগ্রহ করে gemini-4-hydrogen বা gemini-3.5-flash-lite নির্বাচন করুন।"
             googleMsg.isNotBlank() ->
                 "ত্রুটি ($statusCode): ${googleMsg.take(120)}"
             else ->
@@ -61,22 +72,40 @@ class GeminiProvider(
         }
     }
 
-    suspend fun verifyApiKey(candidateKey: String, candidateModel: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    data class ApiVerifyResult(
+        val ok: Boolean,
+        val message: String,
+        val workingModel: String
+    )
+
+    suspend fun verifyApiKey(candidateKey: String, candidateModel: String): ApiVerifyResult = withContext(Dispatchers.IO) {
         val cleanKey = normalizeKey(candidateKey)
         if (cleanKey.isBlank()) {
-            return@withContext false to "দয়া করে প্রথমে আপনার Gemini API Key লিখুন।"
+            return@withContext ApiVerifyResult(false, "দয়া করে প্রথমে আপনার Gemini API Key লিখুন।", candidateModel)
         }
-        val model = candidateModel.takeIf { it in AVAILABLE_MODELS } ?: DEFAULT_MODEL
-        val firstTry = pingModel(cleanKey, model)
-        if (firstTry.first) return@withContext firstTry
+        val models = resolveModels()
+        val preferred = candidateModel.takeIf { it in models } ?: DEFAULT_MODEL
+        val firstTry = pingModel(cleanKey, preferred)
+        if (firstTry.first) {
+            return@withContext ApiVerifyResult(true, firstTry.second, preferred)
+        }
+        // Do not retry other models if the API key itself is invalid or offline
+        if (firstTry.second.contains("API Key-টি সঠিক নয়") || firstTry.second.contains("ইন্টারনেট সংযোগ নেই")) {
+            return@withContext ApiVerifyResult(false, firstTry.second, preferred)
+        }
 
-        // If selected model hits quota/404, also check lightweight fallback model
-        val fallback = if (model == FALLBACK_MODEL) DEFAULT_MODEL else FALLBACK_MODEL
-        val secondTry = pingModel(cleanKey, fallback)
-        if (secondTry.first) {
-            return@withContext true to "✓ সংযোগ সফল! ($fallback সক্রিয় রয়েছে — মডেল তালিকা থেকে এটি বাছুন)"
+        for (alt in models) {
+            if (alt == preferred) continue
+            val retry = pingModel(cleanKey, alt)
+            if (retry.first) {
+                return@withContext ApiVerifyResult(
+                    true,
+                    "✓ সংযোগ সফল! স্বয়ংক্রিয়ভাবে $alt সক্রিয় করা হয়েছে।",
+                    alt
+                )
+            }
         }
-        return@withContext firstTry
+        return@withContext ApiVerifyResult(false, firstTry.second, preferred)
     }
 
     private fun pingModel(cleanKey: String, model: String): Pair<Boolean, String> {
@@ -85,7 +114,7 @@ class GeminiProvider(
                 add(buildJsonObject {
                     put("role", "user")
                     put("parts", buildJsonArray {
-                        add(buildJsonObject { put("text", "চালু") })
+                        add(buildJsonObject { put("text", "হ্যালো") })
                     })
                 })
             })
@@ -125,8 +154,9 @@ class GeminiProvider(
             )
         }
 
+        val models = resolveModels()
         val rawModel = modelProvider().trim()
-        val primaryModel = if (rawModel in AVAILABLE_MODELS) rawModel else DEFAULT_MODEL
+        val primaryModel = if (rawModel in models) rawModel else DEFAULT_MODEL
         val activePersonaId = personaProvider()
         val remotePrompt = remoteConfigProvider()?.personaPrompts?.get(activePersonaId)?.takeIf { it.isNotBlank() }
         val personaTone = remotePrompt ?: when (activePersonaId) {
@@ -166,13 +196,22 @@ class GeminiProvider(
         }
 
         val firstAttempt = invokeModel(apiKey, primaryModel, systemPrompt, fullPrompt, useSchema = true)
+        if (firstAttempt is AIResult.Success) return@withContext firstAttempt
         if (firstAttempt is AIResult.Error && firstAttempt.code == "SCHEMA_400") {
-            return@withContext invokeModel(apiKey, primaryModel, systemPrompt, fullPrompt, useSchema = false)
+            val noSchema = invokeModel(apiKey, primaryModel, systemPrompt, fullPrompt, useSchema = false)
+            if (noSchema is AIResult.Success) return@withContext noSchema
         }
         if (firstAttempt is AIResult.Error && firstAttempt.code in setOf("HTTP_503", "QUOTA_429", "MODEL_404")) {
-            delay(450L)
-            val fallbackModel = if (primaryModel == FALLBACK_MODEL) DEFAULT_MODEL else FALLBACK_MODEL
-            return@withContext invokeModel(apiKey, fallbackModel, systemPrompt, fullPrompt, useSchema = true)
+            for (altModel in models) {
+                if (altModel == primaryModel) continue
+                delay(350L)
+                val altRes = invokeModel(apiKey, altModel, systemPrompt, fullPrompt, useSchema = true)
+                if (altRes is AIResult.Success) return@withContext altRes
+                if (altRes is AIResult.Error && altRes.code == "SCHEMA_400") {
+                    val altNoSchema = invokeModel(apiKey, altModel, systemPrompt, fullPrompt, useSchema = false)
+                    if (altNoSchema is AIResult.Success) return@withContext altNoSchema
+                }
+            }
         }
         return@withContext firstAttempt
     }
@@ -332,8 +371,8 @@ class GeminiProvider(
     }
 
     companion object {
-        const val DEFAULT_MODEL = "gemini-2.5-flash"
-        const val FALLBACK_MODEL = "gemini-2.5-flash-lite"
-        val AVAILABLE_MODELS = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro")
+        const val DEFAULT_MODEL = "gemini-4-hydrogen"
+        const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+        val AVAILABLE_MODELS = listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
     }
 }

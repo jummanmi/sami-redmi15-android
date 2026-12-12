@@ -1,13 +1,13 @@
 {
-  "configVersion": 2,
+  "configVersion": 3,
   "latestApkVersionCode": 2,
   "latestApkVersionName": "1.0.2",
   "addressTitle": "স্যার",
-  "defaultModel": "gemini-2.5-flash",
+  "defaultModel": "gemini-4-hydrogen",
   "availableModels": [
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.5-pro"
+    "gemini-4-hydrogen",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite"
   ],
   "greetingBn": "আসসালামু আলাইকুম, স্যার! আমি সামি। আপনার নির্দেশের অপেক্ষায় আছি।",
   "personaPrompts": {
@@ -26,5 +26,5 @@
     "স্ক্রিন লক করো",
     "ভলিউম বাড়াও"
   ],
-  "updatedAtIso": "2026-12-12T15:49:02.737Z"
+  "updatedAtIso": "2026-12-12T16:12:10.027Z"
 }

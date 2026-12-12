@@ -93,6 +93,7 @@ class SecureVault(context: Context) {
         const val KEY_TTS_SPEECH_RATE = "tts_speech_rate"
         const val KEY_TTS_ENABLED = "tts_enabled"
         const val KEY_VOICE_PROFILE = "voice_profile"
+        const val KEY_PHONE_TTS_VOICE = "phone_tts_voice_name"
         const val KEY_PERSONA = "assistant_persona"
         const val KEY_PROACTIVE_CARE = "proactive_care_enabled"
         const val KEY_SYNC_BASE_URL = "sami_sync_base_url"
