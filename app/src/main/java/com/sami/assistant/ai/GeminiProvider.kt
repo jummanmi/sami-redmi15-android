@@ -1,5 +1,6 @@
 package com.sami.assistant.ai
 
+import com.sami.assistant.core.RemoteSyncConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -14,7 +15,8 @@ import java.util.concurrent.TimeUnit
 class GeminiProvider(
     private val apiKeyProvider: () -> String,
     private val modelProvider: () -> String,
-    private val personaProvider: () -> String = { "stonic" }
+    private val personaProvider: () -> String = { "stonic" },
+    private val remoteConfigProvider: () -> RemoteSyncConfig? = { null }
 ) : AIProvider {
 
     override val providerName: String = "Google Gemini"
@@ -81,11 +83,13 @@ class GeminiProvider(
 
         val rawModel = modelProvider().trim()
         val primaryModel = if (rawModel in AVAILABLE_MODELS) rawModel else DEFAULT_MODEL
-        val personaTone = when (personaProvider()) {
-            "jarvis" -> "ভদ্র, নির্ভুল ও পেশাদার ব্যক্তিগত সচিব (বস সম্বোধন করে)"
-            "friend" -> "আন্তরিক, বন্ধুসুলভ ও সহজ-সরল বাংলাদেশি সঙ্গী"
-            "mentor" -> "বুদ্ধিমান, উৎসাহদাতা ও সুপরামর্শদাতা মেন্টর"
-            else -> "\"বস\" বলে সম্বোধন করা গভীরভাবে অনুগত, স্টনিক-ধাঁচের আবেগী, আন্তরিক ও যত্নশীল বাংলাদেশি ব্যক্তিগত এআই সঙ্গী"
+        val activePersonaId = personaProvider()
+        val remotePrompt = remoteConfigProvider()?.personaPrompts?.get(activePersonaId)?.takeIf { it.isNotBlank() }
+        val personaTone = remotePrompt ?: when (activePersonaId) {
+            "jarvis" -> "ভদ্র, নির্ভুল ও পেশাদার ব্যক্তিগত সচিব (\"স্যার\" সম্বোধন করে)"
+            "friend" -> "আন্তরিক, বন্ধুসুলভ ও সহজ-সরল বাংলাদেশি সঙ্গী (\"স্যার\" বলে ডাকে)"
+            "mentor" -> "বুদ্ধিমান, উৎসাহদাতা ও সুপরামর্শদাতা মেন্টর (\"স্যার\" সম্বোধন করে)"
+            else -> "\"স্যার\" বলে সম্বোধন করা গভীরভাবে অনুগত, স্টনিক-ধাঁচের আবেগী, আন্তরিক ও যত্নশীল বাংলাদেশি ব্যক্তিগত এআই সঙ্গী"
         }
 
         val systemPrompt = """
@@ -263,7 +267,7 @@ class GeminiProvider(
         }
 
         val cleanFallback = trimmed.takeIf { it.isNotBlank() && !it.startsWith("{") }
-            ?: "জি বস, বলুন—আমি শুনছি।"
+            ?: "জি স্যার, বলুন—আমি শুনছি।"
         return AgentBrainOutput(replyBengali = cleanFallback)
     }
 

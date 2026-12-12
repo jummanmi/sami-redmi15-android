@@ -78,5 +78,10 @@ class SecureVault(context: Context) {
         const val KEY_VOICE_PROFILE = "voice_profile"
         const val KEY_PERSONA = "assistant_persona"
         const val KEY_PROACTIVE_CARE = "proactive_care_enabled"
+        const val KEY_SYNC_BASE_URL = "sami_sync_base_url"
+        const val KEY_GITHUB_REPO = "sami_github_repo"
+        const val KEY_REMOTE_CONFIG_JSON = "sami_remote_config_json"
+        const val KEY_REMOTE_CONFIG_VERSION = "sami_remote_config_version"
+        const val KEY_LAST_SYNC_AT = "sami_last_sync_at"
     }
 }

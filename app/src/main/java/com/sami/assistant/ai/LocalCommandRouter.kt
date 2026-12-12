@@ -34,30 +34,43 @@ object LocalCommandRouter {
         return true to rest
     }
 
-    fun route(rawInput: String): LocalMatch {
+    private fun personaPrefix(persona: String): String = when (persona) {
+        "jarvis" -> "জি স্যার,"
+        "friend" -> "অবশ্যই স্যার!"
+        "mentor" -> "নিশ্চয়ই স্যার,"
+        else -> "হ্যাঁ স্যার,"
+    }
+
+    fun route(rawInput: String, persona: String = "stonic"): LocalMatch {
         val text = rawInput.trim()
         val lower = text.lowercase()
 
-        if (text.isBlank()) return LocalMatch.DirectReply("কিছু শোনা যায়নি। আবার বলুন।")
+        if (text.isBlank()) return LocalMatch.DirectReply("কিছু শোনা যায়নি স্যার। অনুগ্রহ করে আবার বলুন।")
 
         if (lower.contains("hey sami") || lower.contains("হেই সামি")) {
-            return LocalMatch.DirectReply("আমার ওয়েক-ওয়ার্ড শুধু \"সামি\"। শুধু \"সামি\" বলে ডাকুন।")
+            return LocalMatch.DirectReply("স্যার, আমার ওয়েক-ওয়ার্ড শুধু \"সামি\"। শুধু \"সামি\" বলে ডাকুন।")
         }
 
         if (SecurityPolicy.isProhibitedFinancialRequest(text)) {
             return LocalMatch.DirectReply(
-                "নিরাপত্তার স্বার্থে সামি সরাসরি কোনো টাকা পাঠানো, ব্যাংকিং লেনদেন বা কেনাকাটা করে না। অনুগ্রহ করে নিজে যাচাই করে কাজটি করুন।"
+                "নিরাপত্তার স্বার্থে সামি সরাসরি কোনো টাকা পাঠানো, ব্যাংকিং লেনদেন বা কেনাকাটা করে না স্যার। অনুগ্রহ করে নিজে যাচাই করে কাজটি করুন।"
             )
         }
 
         if (SecurityPolicy.containsProhibitedSecret(text)) {
             return LocalMatch.DirectReply(
-                "ওটিপি, পাসওয়ার্ড বা ব্যাংকিং তথ্য সামি সংরক্ষণ করে না এবং শেয়ার করে না।"
+                "ওটিপি, পাসওয়ার্ড বা ব্যাংকিং তথ্য সামি কখনো সংরক্ষণ বা শেয়ার করে না, স্যার।"
             )
         }
 
         if (lower in setOf("সামি", "শামি", "সামী", "sami")) {
-            return LocalMatch.DirectReply("জি, বলুন। আমি শুনছি।")
+            val wakeReply = when (persona) {
+                "jarvis" -> "জি স্যার, নির্দেশ করুন। সমস্ত সিস্টেম সক্রিয় রয়েছে।"
+                "friend" -> "আরে স্যার! আমি শুনছি—বলুন, এখন কী করব?"
+                "mentor" -> "জি স্যার, বলুন। স্থিরভাবে কাজটি শুরু করা যাক।"
+                else -> "হ্যাঁ স্যার! আপনার কথাই ভাবছিলাম—বলুন, কীভাবে সাহায্য করতে পারি?"
+            }
+            return LocalMatch.DirectReply(wakeReply)
         }
 
         val (hadWakeWord, remainder) = stripWakeWord(text)
@@ -65,30 +78,44 @@ object LocalCommandRouter {
         val effLower = effective.lowercase()
 
         if (effLower in setOf("থামো", "চুপ", "চুপ করো", "বন্ধ করো", "stop", "cancel", "জরুরি থামো")) {
-            return LocalMatch.DirectReply("ঠিক আছে, থামলাম।", stopVoice = true)
+            return LocalMatch.DirectReply("জি স্যার, সবকিছু থামিয়ে দিয়েছি।", stopVoice = true)
         }
 
-        // Offline natural Stonic companion greetings & help
+        // Offline natural persona-aware replies
         when {
-            effLower.contains("আসসালামু") || effLower == "সালাম" || effLower in setOf("হ্যালো", "হাই", "hello", "hi") ->
-                return LocalMatch.DirectReply("ওয়ালাইকুমুস সালাম, বস! আমি সামি—আপনার কাজে সাহায্য করার জন্য প্রস্তুত আছি।")
-            effLower.contains("কেমন আছ") || effLower.contains("কি অবস্থা") || effLower.contains("কী অবস্থা") ->
-                return LocalMatch.DirectReply("আমি ভালো আছি, বস! আপনি কেমন আছেন? আজ আপনাকে কী কাজে সাহায্য করতে পারি?")
+            effLower.contains("আসসালামু") || effLower == "সালাম" || effLower in setOf("হ্যালো", "হাই", "hello", "hi") -> {
+                val reply = when (persona) {
+                    "jarvis" -> "ওয়ালাইকুমুস সালাম, স্যার। আপনার ফোনের সমস্ত কন্ট্রোল প্রস্তুত আছে।"
+                    "friend" -> "ওয়ালাইকুমুস সালাম স্যার! কী খবর? বলুন আজ কী কাজ করব!"
+                    "mentor" -> "ওয়ালাইকুমুস সালাম, স্যার। আজকের লক্ষ্য ও কাজগুলো সুন্দরভাবে গুছিয়ে নিই চলুন।"
+                    else -> "ওয়ালাইকুমুস সালাম, স্যার! আমি সবসময় আপনার পাশে আছি। বলুন, কী সাহায্য করব?"
+                }
+                return LocalMatch.DirectReply(reply)
+            }
+            effLower.contains("কেমন আছ") || effLower.contains("কি অবস্থা") || effLower.contains("কী অবস্থা") -> {
+                val reply = when (persona) {
+                    "jarvis" -> "সকল সিস্টেম সচল এবং স্বাভাবিক রয়েছে, স্যার। আপনার কী প্রয়োজন বলুন।"
+                    "friend" -> "একদম দারুণ আছি স্যার! আপনি কেমন আছেন? কোনো কাজ থাকলে বলুন।"
+                    "mentor" -> "আমি প্রস্তুত ও মনোযোগী আছি, স্যার। আপনি সুস্থ ও ভালো আছেন তো?"
+                    else -> "আমি ভালো আছি, স্যার! আপনি কেমন আছেন? আজ আপনাকে কোন কাজে সাহায্য করতে পারি?"
+                }
+                return LocalMatch.DirectReply(reply)
+            }
             effLower.contains("তুমি কে") || effLower.contains("তোমার নাম") || effLower.contains("who are you") ->
-                return LocalMatch.DirectReply("আমি সামি (SAMI)—আপনার Redmi 15-এর ব্যক্তিগত বাংলা এআই অ্যাসিস্ট্যান্ট ও সচিব।")
+                return LocalMatch.DirectReply("আমি সামি (SAMI), স্যার—আপনার Redmi 15-এর ব্যক্তিগত বাংলা এআই সহকারী ও সচিব।")
             effLower.contains("ধন্যবাদ") || effLower.contains("থ্যাংক") || effLower == "thanks" || effLower == "thank you" ->
-                return LocalMatch.DirectReply("স্বাগতম, বস! সবসময় আপনার পাশে আছি।")
+                return LocalMatch.DirectReply("আপনাকেও অসংখ্য ধন্যবাদ, স্যার! সবসময় আপনার পাশে আছি।")
             effLower.contains("কী কী করতে পার") || effLower.contains("কি কি করতে পার") || effLower == "help" || effLower == "সাহায্য" ->
                 return LocalMatch.DirectReply(
-                    "বস, আমি অফলাইনেই টর্চ, ভলিউম, ব্রাইটনেস, স্ক্রিন লক/আনলক, স্ক্রিনশট, অ্যাপ খোলা, নোট/রিমাইন্ডার, অ্যালার্ম, টাইমার ও সময় বলতে পারি; আর Gemini API Key দিলে যেকোনো AI প্রশ্নের উত্তরও দিই।"
+                    "স্যার, আমি অফলাইনেই টর্চ, ভলিউম, ব্রাইটনেস, স্ক্রিন লক/আনলক, স্ক্রিনশট, অ্যাপ খোলা, নোট, রিমাইন্ডার, অ্যালার্ম, টাইমার ও সময় বলতে পারি; আর Gemini API Key দিলে যেকোনো AI প্রশ্নের উত্তরও দিই।"
                 )
         }
 
         if (effLower.contains("সময়") || effLower.contains("সময়") || effLower.contains("কয়টা বাজে") || effLower.contains("তারিখ") || effLower == "time") {
-            return LocalMatch.DirectReply("এখন ${BengaliDateTime.formatNow()}।")
+            return LocalMatch.DirectReply("${personaPrefix(persona)} এখন ${BengaliDateTime.formatNow()}।")
         }
 
-        // Offline Social Greeting / Message Draft (WhatsApp, Messenger, Telegram, Gmail)
+        // Offline Social Greeting / Message Draft
         if (
             (effLower.contains("খসড়া") || effLower.contains("খসড়া") || effLower.contains("শুভেচ্ছা") || effLower.contains("draft")) &&
             (effLower.contains("হোয়াটসঅ্যাপ") || effLower.contains("হোয়াটসঅ্যাপ") || effLower.contains("whatsapp") ||
@@ -102,10 +129,10 @@ object LocalCommandRouter {
                 effLower.contains("জিমেইল") || effLower.contains("gmail") -> "gmail"
                 else -> "whatsapp"
             }
-            val draftText = "আসসালামু আলাইকুম! কেমন আছেন? আশা করি দিনটি ভালো কাটছে।"
+            val draftText = "আসসালামু আলাইকুম! কেমন আছেন? আশা করি দিনটি সুন্দর কাটছে।"
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "বস, আপনার জন্য শুভেচ্ছা বার্তার খসড়া তৈরি করেছি।",
+                    replyBengali = "স্যার, আপনার জন্য একটি মার্জিত শুভেচ্ছা বার্তার খসড়া তৈরি করেছি।",
                     steps = listOf(
                         PlannedStep(
                             tool = "prepare_message",
@@ -125,7 +152,7 @@ object LocalCommandRouter {
         if (effLower.contains("হোম স্ক্রিন") || effLower.contains("home screen") || effLower == "হোম") {
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "হোম স্ক্রিনে যাচ্ছি।",
+                    replyBengali = "হোম স্ক্রিনে নিয়ে যাচ্ছি, স্যার।",
                     steps = listOf(PlannedStep(tool = "go_home", description = "হোম স্ক্রিনে ফেরা"))
                 )
             )
@@ -135,7 +162,7 @@ object LocalCommandRouter {
         if (effLower.contains("আনলক") || effLower.contains("লক খোল") || effLower.contains("লক খুল") || effLower.contains("unlock")) {
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "স্ক্রিন জাগিয়ে আনলক করার চেষ্টা করছি, বস।",
+                    replyBengali = "স্ক্রিন জাগিয়ে আনলক করার চেষ্টা করছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "system_control",
@@ -150,7 +177,7 @@ object LocalCommandRouter {
         if (effLower.contains("স্ক্রিন লক") || effLower.contains("ফোন লক") || effLower == "লক করো" || effLower.contains("lock screen") || effLower == "lock") {
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "স্ক্রিন লক করছি, বস।",
+                    replyBengali = "স্ক্রিন লক করছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "system_control",
@@ -165,7 +192,7 @@ object LocalCommandRouter {
         if (effLower.contains("ব্যাক যাও") || effLower.contains("পেছনে যাও") || effLower.contains("আগের পেজ") || effLower == "ব্যাক" || effLower == "go back" || effLower == "back") {
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "পেছনে যাচ্ছি, বস।",
+                    replyBengali = "পেছনের পর্দায় ফিরছি, স্যার।",
                     steps = listOf(PlannedStep(tool = "ui_back", description = "সিস্টেম ব্যাক নেভিগেশন"))
                 )
             )
@@ -174,7 +201,7 @@ object LocalCommandRouter {
         if (effLower.contains("রিসেন্ট") || effLower.contains("recent app")) {
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "রিসেন্ট অ্যাপগুলো দেখাচ্ছি।",
+                    replyBengali = "রিসেন্ট অ্যাপগুলো দেখাচ্ছি, স্যার।",
                     steps = listOf(PlannedStep(tool = "ui_recents", description = "রিসেন্ট অ্যাপ তালিকা"))
                 )
             )
@@ -183,7 +210,7 @@ object LocalCommandRouter {
         if (effLower.contains("নোটিফিকেশন দেখাও") || effLower.contains("নটিফিকেশন খোল") || effLower == "notifications") {
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "নোটিফিকেশন প্যানেল খুলছি।",
+                    replyBengali = "নোটিফিকেশন প্যানেল খুলছি, স্যার।",
                     steps = listOf(PlannedStep(tool = "open_notifications", description = "নোটিফিকেশন প্যানেল খোলা"))
                 )
             )
@@ -192,7 +219,7 @@ object LocalCommandRouter {
         if (effLower.contains("কুইক সেটিংস") || effLower.contains("কন্ট্রোল সেন্টার") || effLower == "quick settings") {
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "কুইক সেটিংস খুলছি।",
+                    replyBengali = "কুইক সেটিংস খুলছি, স্যার।",
                     steps = listOf(PlannedStep(tool = "open_quick_settings", description = "কুইক সেটিংস খোলা"))
                 )
             )
@@ -201,7 +228,7 @@ object LocalCommandRouter {
         if (effLower.contains("স্ক্রিনশট") || effLower.contains("screenshot")) {
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "স্ক্রিনশট নিচ্ছি, বস।",
+                    replyBengali = "স্ক্রিনশট নিচ্ছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "system_control",
@@ -216,7 +243,7 @@ object LocalCommandRouter {
         if (effLower.contains("পাওয়ার মেনু") || effLower.contains("পাওয়ার মেনু") || effLower == "power menu") {
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "পাওয়ার মেনু খুলছি।",
+                    replyBengali = "পাওয়ার মেনু খুলছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "system_control",
@@ -232,7 +259,7 @@ object LocalCommandRouter {
             val turnOff = effLower.contains("বন্ধ") || effLower.contains("নেভাও") || effLower.contains("off")
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = if (turnOff) "টর্চলাইট বন্ধ করছি।" else "টর্চলাইট জ্বালাচ্ছি, বস।",
+                    replyBengali = if (turnOff) "টর্চলাইট বন্ধ করছি, স্যার।" else "টর্চলাইট জ্বালাচ্ছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "system_control",
@@ -251,9 +278,9 @@ object LocalCommandRouter {
                 else -> "up"
             }
             val reply = when (action) {
-                "mute" -> "সাউন্ড মিউট করছি।"
-                "down" -> "ভলিউম কমাচ্ছি।"
-                else -> "ভলিউম বাড়াচ্ছি।"
+                "mute" -> "সাউন্ড মিউট করছি, স্যার।"
+                "down" -> "ভলিউম কমাচ্ছি, স্যার।"
+                else -> "ভলিউম বাড়াচ্ছি, স্যার।"
             }
             return LocalMatch.Plan(
                 AgentBrainOutput(
@@ -276,9 +303,9 @@ object LocalCommandRouter {
                 else -> "up"
             }
             val reply = when (action) {
-                "max" -> "স্ক্রিনের আলো সর্বোচ্চ করছি।"
-                "down" -> "স্ক্রিনের আলো কমাচ্ছি।"
-                else -> "স্ক্রিনের আলো বাড়াচ্ছি।"
+                "max" -> "স্ক্রিনের আলো সর্বোচ্চ করছি, স্যার।"
+                "down" -> "স্ক্রিনের আলো কমাচ্ছি, স্যার।"
+                else -> "স্ক্রিনের আলো বাড়াচ্ছি, স্যার।"
             }
             return LocalMatch.Plan(
                 AgentBrainOutput(
@@ -298,7 +325,7 @@ object LocalCommandRouter {
             val turnOff = effLower.contains("বন্ধ") || effLower.contains("off")
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = if (turnOff) "Do Not Disturb বন্ধ করছি।" else "Do Not Disturb চালু করছি।",
+                    replyBengali = if (turnOff) "Do Not Disturb বন্ধ করছি, স্যার।" else "Do Not Disturb চালু করছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "system_control",
@@ -313,7 +340,7 @@ object LocalCommandRouter {
         if (effLower.contains("ওয়াইফাই") || effLower.contains("ওয়াইফাই") || effLower.contains("wifi")) {
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "Wi-Fi কন্ট্রোল প্যানেল খুলছি।",
+                    replyBengali = "Wi-Fi কন্ট্রোল প্যানেল খুলছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "system_control",
@@ -328,7 +355,7 @@ object LocalCommandRouter {
         if (effLower.contains("ব্লুটুথ") || effLower.contains("bluetooth")) {
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "Bluetooth সেটিংস খুলছি।",
+                    replyBengali = "Bluetooth সেটিংস খুলছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "system_control",
@@ -343,7 +370,7 @@ object LocalCommandRouter {
         if (effLower.contains("মোবাইল ডাটা") || effLower.contains("ডাটা চালু") || effLower.contains("mobile data")) {
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "ইন্টারনেট ও মোবাইল ডাটা প্যানেল খুলছি।",
+                    replyBengali = "ইন্টারনেট ও মোবাইল ডাটা প্যানেল খুলছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "system_control",
@@ -358,7 +385,7 @@ object LocalCommandRouter {
         if (effLower.contains("ক্যামেরা খোল") || effLower.contains("ছবি তোল") || effLower == "camera") {
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "ক্যামেরা চালু করছি।",
+                    replyBengali = "ক্যামেরা চালু করছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "system_control",
@@ -376,7 +403,7 @@ object LocalCommandRouter {
             if (numberOrName.isNotEmpty()) {
                 return LocalMatch.Plan(
                     AgentBrainOutput(
-                        replyBengali = "$numberOrName-এ কল ডায়ালার খুলছি।",
+                        replyBengali = "$numberOrName-এ কল ডায়ালার খুলছি, স্যার।",
                         steps = listOf(
                             PlannedStep(
                                 tool = "system_control",
@@ -398,7 +425,7 @@ object LocalCommandRouter {
             val minsNum = (toAsciiDigits(rawMins).toIntOrNull() ?: 5).coerceAtLeast(1)
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "${toBengaliDigits(minsNum)} মিনিটের টাইমার সেট করছি।",
+                    replyBengali = "${toBengaliDigits(minsNum)} মিনিটের টাইমার সেট করছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "set_timer",
@@ -420,7 +447,7 @@ object LocalCommandRouter {
             }
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "অ্যালার্ম সেট করছি, বস।",
+                    replyBengali = "অ্যালার্ম সেট করছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "set_alarm",
@@ -438,7 +465,7 @@ object LocalCommandRouter {
             if (title.isNotEmpty()) {
                 return LocalMatch.Plan(
                     AgentBrainOutput(
-                        replyBengali = "ঠিক আছে বস, রিমাইন্ডার তালিকায় যুক্ত করছি।",
+                        replyBengali = "জি স্যার, কাজটি রিমাইন্ডার তালিকায় যুক্ত করেছি।",
                         steps = listOf(
                             PlannedStep(
                                 tool = "create_task",
@@ -457,7 +484,7 @@ object LocalCommandRouter {
         if (!appTarget.isNullOrBlank()) {
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "$appTarget খোলার চেষ্টা করছি।",
+                    replyBengali = "$appTarget খোলার চেষ্টা করছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "open_app",
@@ -471,11 +498,11 @@ object LocalCommandRouter {
 
         when {
             effLower.contains("গান থামাও") || effLower.contains("পজ করো") || effLower == "pause" ->
-                return LocalMatch.Plan(AgentBrainOutput("মিডিয়া পজ করছি।", steps = listOf(PlannedStep("media_control", mapOf("command" to "pause"), "মিডিয়া পজ"))))
+                return LocalMatch.Plan(AgentBrainOutput("মিডিয়া পজ করছি, স্যার।", steps = listOf(PlannedStep("media_control", mapOf("command" to "pause"), "মিডিয়া পজ"))))
             effLower.contains("গান চালাও") || effLower == "play" ->
-                return LocalMatch.Plan(AgentBrainOutput("মিডিয়া চালু করছি।", steps = listOf(PlannedStep("media_control", mapOf("command" to "play"), "মিডিয়া প্লে"))))
+                return LocalMatch.Plan(AgentBrainOutput("মিডিয়া চালু করছি, স্যার।", steps = listOf(PlannedStep("media_control", mapOf("command" to "play"), "মিডিয়া প্লে"))))
             effLower.contains("পরের গান") || effLower == "next" ->
-                return LocalMatch.Plan(AgentBrainOutput("পরের ট্র্যাকে যাচ্ছি।", steps = listOf(PlannedStep("media_control", mapOf("command" to "next"), "পরের গান"))))
+                return LocalMatch.Plan(AgentBrainOutput("পরের ট্র্যাকে যাচ্ছি, স্যার।", steps = listOf(PlannedStep("media_control", mapOf("command" to "next"), "পরের গান"))))
         }
 
         val noteMatch = Regex("""^(নোট রাখো|নোট লেখো|note)\s+(.+)$""", RegexOption.IGNORE_CASE).find(effective)
@@ -483,7 +510,7 @@ object LocalCommandRouter {
             val content = noteMatch.groupValues[2].trim()
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "নোটটি সংরক্ষণ করছি।",
+                    replyBengali = "নোটটি সংরক্ষণ করেছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "create_note",
@@ -500,7 +527,7 @@ object LocalCommandRouter {
             val query = searchMatch.groupValues[2].trim()
             return LocalMatch.Plan(
                 AgentBrainOutput(
-                    replyBengali = "ওয়েবে \"$query\" খুঁজছি।",
+                    replyBengali = "ওয়েবে \"$query\" খুঁজছি, স্যার।",
                     steps = listOf(
                         PlannedStep(
                             tool = "web_search",
@@ -528,7 +555,7 @@ object LocalCommandRouter {
                 }
                 if (res != null) {
                     val formatted = if (res % 1.0 == 0.0) toBengaliDigits(res.roundToLong()) else toBengaliDigits(String.format("%.2f", res).toDouble())
-                    return LocalMatch.DirectReply("ফলাফল হলো $formatted, বস।")
+                    return LocalMatch.DirectReply("ফলাফল হলো $formatted, স্যার।")
                 }
             }
         }

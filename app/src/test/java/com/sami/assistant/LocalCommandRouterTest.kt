@@ -2,14 +2,17 @@ package com.sami.assistant
 
 import com.sami.assistant.ai.LocalCommandRouter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalCommandRouterTest {
     @Test fun exactWakeWordRespondsInBengali() {
-        val res = LocalCommandRouter.route("সামি")
-        assertTrue(res is LocalCommandRouter.LocalMatch.DirectReply)
-        assertEquals("জি, বলুন। আমি শুনছি।", (res as LocalCommandRouter.LocalMatch.DirectReply).text)
+        val stonic = LocalCommandRouter.route("সামি", "stonic") as LocalCommandRouter.LocalMatch.DirectReply
+        val jarvis = LocalCommandRouter.route("সামি", "jarvis") as LocalCommandRouter.LocalMatch.DirectReply
+        assertTrue(stonic.text.contains("স্যার"))
+        assertTrue(jarvis.text.contains("স্যার"))
+        assertNotEquals(stonic.text, jarvis.text)
     }
 
     @Test fun offlineNoteCreatesPlan() {
@@ -57,9 +60,10 @@ class LocalCommandRouterTest {
         assertEquals("create_task", reminder.output.steps.first().tool)
 
         val greeting = LocalCommandRouter.route("কেমন আছো") as LocalCommandRouter.LocalMatch.DirectReply
-        assertTrue(greeting.text.contains("বস"))
+        assertTrue(greeting.text.contains("স্যার"))
 
         val math = LocalCommandRouter.route("২৫ + ১৫ কত") as LocalCommandRouter.LocalMatch.DirectReply
         assertTrue(math.text.contains("৪০"))
+        assertTrue(math.text.contains("স্যার"))
     }
 }

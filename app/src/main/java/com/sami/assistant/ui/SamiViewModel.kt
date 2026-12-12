@@ -11,16 +11,23 @@ import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.sami.assistant.R
 import com.sami.assistant.SamiApplication
 import com.sami.assistant.ai.AgentEngine
 import com.sami.assistant.ai.GeminiProvider
 import com.sami.assistant.ai.PendingApprovalRequest
 import com.sami.assistant.automation.ActionRegistry
 import com.sami.assistant.automation.ActionResult
+import com.sami.assistant.automation.CameraPresenceMonitor
+import com.sami.assistant.automation.CameraPresenceState
 import com.sami.assistant.automation.SocialIntegrationManager
+import com.sami.assistant.core.AppUpdateAndSyncManager
+import com.sami.assistant.core.AppUpdateInfo
 import com.sami.assistant.core.EmergencyStopController
+import com.sami.assistant.core.RemoteSyncConfig
 import com.sami.assistant.core.SecureVault
 import com.sami.assistant.core.SecurityPolicy
+import com.sami.assistant.core.SyncAndUpdateOutcome
 import com.sami.assistant.data.ConversationEntity
 import com.sami.assistant.data.MemoryEntity
 import com.sami.assistant.data.TaskEntity
@@ -96,16 +103,96 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
     private val _needsMicPermissionPrompt = MutableStateFlow(false)
     val needsMicPermissionPrompt = _needsMicPermissionPrompt.asStateFlow()
 
+    private val _cameraGuardEnabled = MutableStateFlow(false)
+    val cameraGuardEnabled = _cameraGuardEnabled.asStateFlow()
+
+    private val _cameraState = MutableStateFlow(CameraPresenceState.OFF)
+    val cameraState = _cameraState.asStateFlow()
+
+    private val _cameraError = MutableStateFlow<String?>(null)
+    val cameraError = _cameraError.asStateFlow()
+
+    private val _needsCameraPermissionPrompt = MutableStateFlow(false)
+    val needsCameraPermissionPrompt = _needsCameraPermissionPrompt.asStateFlow()
+
+    private val _activeVoiceEngine = MutableStateFlow("ফোনের বাংলা কণ্ঠ ইঞ্জিন")
+    val activeVoiceEngine = _activeVoiceEngine.asStateFlow()
+
     private val _apiTestResult = MutableStateFlow<Pair<Boolean, String>?>(null)
     val apiTestResult = _apiTestResult.asStateFlow()
 
     private val _isTestingApi = MutableStateFlow(false)
     val isTestingApi = _isTestingApi.asStateFlow()
 
-    private val voiceOutput = VoiceOutputManager(app).apply {
+    private val updateSyncManager = AppUpdateAndSyncManager(app, vault)
+
+    private val defaultSyncUrl = app.getString(R.string.sami_sync_url).trim()
+    private val defaultRepoSlug = app.getString(R.string.sami_github_repo).trim()
+
+    private val _syncBaseUrl = MutableStateFlow(
+        vault.getString(SecureVault.KEY_SYNC_BASE_URL, defaultSyncUrl).ifBlank { defaultSyncUrl }
+    )
+    val syncBaseUrl = _syncBaseUrl.asStateFlow()
+
+    private val _githubRepoSlug = MutableStateFlow(
+        vault.getString(SecureVault.KEY_GITHUB_REPO, defaultRepoSlug).ifBlank { defaultRepoSlug }
+    )
+    val githubRepoSlug = _githubRepoSlug.asStateFlow()
+
+    private val _remoteConfig = MutableStateFlow(updateSyncManager.loadCachedConfig())
+    val remoteConfig = _remoteConfig.asStateFlow()
+
+    private val _updateInfo = MutableStateFlow<AppUpdateInfo?>(null)
+    val updateInfo = _updateInfo.asStateFlow()
+
+    private val _syncStatusLabel = MutableStateFlow("রিমোট সিঙ্ক যাচাই হচ্ছে...")
+    val syncStatusLabel = _syncStatusLabel.asStateFlow()
+
+    private val _isSyncing = MutableStateFlow(false)
+    val isSyncing = _isSyncing.asStateFlow()
+
+    private val _isDownloadingUpdate = MutableStateFlow(false)
+    val isDownloadingUpdate = _isDownloadingUpdate.asStateFlow()
+
+    private val _downloadProgress = MutableStateFlow(0)
+    val downloadProgress = _downloadProgress.asStateFlow()
+
+    private val voiceOutput = VoiceOutputManager(
+        context = app,
+        apiKeyProvider = { vault.getDecrypted(SecureVault.KEY_GEMINI_API) }
+    ).apply {
         speechRate = initialTtsRate
         voiceProfile = _voiceProfile.value
     }
+
+    private val cameraMonitor = CameraPresenceMonitor(
+        context = app,
+        onStateChange = { st, err ->
+            _cameraState.value = st
+            _cameraError.value = err
+            if (st == CameraPresenceState.ERROR) {
+                _cameraGuardEnabled.value = false
+            }
+        },
+        onPresenceTrigger = { event ->
+            val msg = if (event == "away_camera") {
+                "স্যার, আপনাকে ক্যামেরার সামনে দেখছি না—কোনো কাজে উঠলেন নাকি? আমি এখানেই অপেক্ষা করছি।"
+            } else {
+                "স্বাগতম স্যার! আপনাকে আবার সামনে দেখে খুব ভালো লাগল। কোন কাজ শুরু করব?"
+            }
+            viewModelScope.launch {
+                db.conversationDao().insert(ConversationEntity(role = "SAMI", text = msg))
+                if (_ttsEnabled.value) {
+                    voiceOutput.speak(
+                        text = msg,
+                        onStart = { _status.value = "Speaking" },
+                        onDone = { _status.value = "Sleeping" }
+                    )
+                }
+            }
+        }
+    )
+
     private var activeJob: Job? = null
     private var manualRecognizer: SpeechRecognizer? = null
 
@@ -123,7 +210,8 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
     private val geminiProvider = GeminiProvider(
         apiKeyProvider = { vault.getDecrypted(SecureVault.KEY_GEMINI_API) },
         modelProvider = { _selectedModel.value },
-        personaProvider = { _persona.value }
+        personaProvider = { _persona.value },
+        remoteConfigProvider = { _remoteConfig.value }
     )
     private val agentEngine = AgentEngine(
         aiProvider = geminiProvider,
@@ -140,6 +228,7 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         if (savedModelRaw !in GeminiProvider.AVAILABLE_MODELS) {
             vault.putString(SecureVault.KEY_GEMINI_MODEL, GeminiProvider.DEFAULT_MODEL)
         }
+        checkSyncAndUpdatesNow()
     }
 
     fun clearVoiceNotice() {
@@ -148,6 +237,27 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
 
     fun consumeMicPermissionPrompt() {
         _needsMicPermissionPrompt.value = false
+    }
+
+    fun consumeCameraPermissionPrompt() {
+        _needsCameraPermissionPrompt.value = false
+    }
+
+    fun toggleCameraGuard(enable: Boolean) {
+        if (!enable) {
+            _cameraGuardEnabled.value = false
+            cameraMonitor.stop()
+            return
+        }
+        val hasCam = ContextCompat.checkSelfPermission(
+            app,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasCam) {
+            _needsCameraPermissionPrompt.value = true
+            return
+        }
+        _cameraGuardEnabled.value = cameraMonitor.start()
     }
 
     fun sendUserPrompt(text: String, viaVoice: Boolean = false) {
@@ -159,9 +269,9 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
             _status.value = "Thinking"
             db.conversationDao().insert(ConversationEntity(role = "USER", text = clean, viaVoice = viaVoice))
             val reply = try {
-                agentEngine.handleUserInput(clean, _memoryEnabled.value)
+                agentEngine.handleUserInput(clean, _memoryEnabled.value, _persona.value)
             } catch (_: Exception) {
-                "দুঃখিত বস, কাজটি করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।"
+                "দুঃখিত স্যার, কাজটি করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।"
             }
             db.conversationDao().insert(ConversationEntity(role = "SAMI", text = reply, viaVoice = viaVoice))
 
@@ -169,8 +279,12 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
                 _status.value = "Speaking"
                 voiceOutput.speak(
                     text = reply,
-                    onStart = { _status.value = "Speaking" },
+                    onStart = {
+                        _status.value = "Speaking"
+                        _activeVoiceEngine.value = voiceOutput.activeEngineSummary
+                    },
                     onDone = {
+                        _activeVoiceEngine.value = voiceOutput.activeEngineSummary
                         if (_handsFreeEnabled.value && !EmergencyStopController.halted.value) {
                             startManualVoiceCapture()
                         } else {
@@ -188,8 +302,14 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         if (text.isBlank()) return
         voiceOutput.speak(
             text = text,
-            onStart = { _status.value = "Speaking" },
-            onDone = { _status.value = "Sleeping" }
+            onStart = {
+                _status.value = "Speaking"
+                _activeVoiceEngine.value = voiceOutput.activeEngineSummary
+            },
+            onDone = {
+                _activeVoiceEngine.value = voiceOutput.activeEngineSummary
+                _status.value = "Sleeping"
+            }
         )
     }
 
@@ -200,7 +320,7 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasMic) {
             _status.value = "Sleeping"
-            _voiceNotice.value = "ভয়েস ব্যবহারের জন্য মাইক্রোফোনের অনুমতি দিন।"
+            _voiceNotice.value = "ভয়েস ব্যবহারের জন্য মাইক্রোফোনের অনুমতি দিন, স্যার।"
             _needsMicPermissionPrompt.value = true
             return
         }
@@ -233,7 +353,7 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
                         sendUserPrompt(spoken, viaVoice = true)
                     } else {
                         _status.value = "Sleeping"
-                        _voiceNotice.value = "কোনো কথা শনাক্ত হয়নি। মাইকে ট্যাপ করে আবার বলুন।"
+                        _voiceNotice.value = "কোনো কথা শনাক্ত হয়নি স্যার। মাইকে ট্যাপ করে আবার বলুন।"
                     }
                 }
 
@@ -245,7 +365,7 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
                             "মাইক্রোফোনের অনুমতি (Microphone Permission) প্রয়োজন।"
                         }
                         SpeechRecognizer.ERROR_NO_MATCH,
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "স্পষ্টভাবে শোনা যায়নি—মাইকে ট্যাপ করে আবার বলুন।"
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "স্পষ্টভাবে শোনা যায়নি স্যার—মাইকে ট্যাপ করে আবার বলুন।"
                         SpeechRecognizer.ERROR_NETWORK,
                         SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "ভয়েস টাইপিংয়ের জন্য ইন্টারনেট বা Google অফলাইন বাংলা প্যাক চালু রাখুন।"
                         SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "ভয়েস সার্ভিস ব্যস্ত ছিল। ১ সেকেন্ড পর আবার ট্যাপ করুন।"
@@ -313,16 +433,35 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         vault.putBoolean(SecureVault.KEY_PROACTIVE_CARE, enabled)
     }
 
-    fun setVoiceProfile(profile: String) {
+    fun setVoiceProfile(profile: String, preview: Boolean = true) {
         _voiceProfile.value = profile
         voiceOutput.voiceProfile = profile
         voiceOutput.applyVoiceSelection()
+        _activeVoiceEngine.value = voiceOutput.activeEngineSummary
         vault.putString(SecureVault.KEY_VOICE_PROFILE, profile)
+        if (preview && _ttsEnabled.value) {
+            val sample = when (profile) {
+                "Puck" -> "হ্যালো স্যার! আমি সামি—প্রাণবন্ত তরুণী কণ্ঠে কথা বলছি।"
+                "Charon" -> "নমস্কার ও সালাম স্যার, আমি সামি। গম্ভীর ও শান্ত কণ্ঠে প্রস্তুত আছি।"
+                "Fenrir" -> "জি স্যার, আমি সামি। স্পষ্ট ও দৃঢ় কণ্ঠে নির্দেশের অপেক্ষায় আছি।"
+                else -> "আসসালামু আলাইকুম স্যার, আমি সামি। স্বাভাবিক ও উষ্ণ তরুণী কণ্ঠে কথা বলছি।"
+            }
+            replaySpeech(sample)
+        }
     }
 
-    fun setPersona(nextPersona: String) {
+    fun setPersona(nextPersona: String, preview: Boolean = true) {
         _persona.value = nextPersona
         vault.putString(SecureVault.KEY_PERSONA, nextPersona)
+        if (preview && _ttsEnabled.value) {
+            val sample = when (nextPersona) {
+                "jarvis" -> "জি স্যার, JARVIS সচিব মোড চালু হয়েছে। সমস্ত সিস্টেম নির্দেশের অপেক্ষায়।"
+                "friend" -> "আরে স্যার! স্মার্ট বন্ধু মোড চালু হলো—এখন আরও সহজভাবে গল্প ও কাজ করব।"
+                "mentor" -> "শুভ সময়, স্যার। মেন্টর মোডে স্থির ও বুদ্ধিদীপ্ত পরামর্শ নিয়ে আমি প্রস্তুত।"
+                else -> "হ্যাঁ স্যার, স্টনিক আবেগী মোড সক্রিয় হয়েছে—আমি সবসময় আপনার খেয়াল রাখব।"
+            }
+            replaySpeech(sample)
+        }
     }
 
     fun saveApiSettings(apiKey: String, model: String) {
@@ -340,6 +479,72 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
             _isTestingApi.value = true
             _apiTestResult.value = geminiProvider.verifyApiKey(apiKey, model)
             _isTestingApi.value = false
+        }
+    }
+
+    fun saveSyncSettings(syncUrl: String, repoSlug: String): Boolean {
+        val validUrl = updateSyncManager.validateHttpsOrigin(syncUrl)
+        val validRepo = updateSyncManager.validateRepoSlug(repoSlug)
+        if (syncUrl.isNotBlank() && validUrl == null) {
+            _syncStatusLabel.value = "সিঙ্ক URL অবশ্যই বৈধ https:// ঠিকানা হতে হবে।"
+            return false
+        }
+        if (repoSlug.isNotBlank() && validRepo == null) {
+            _syncStatusLabel.value = "GitHub রিপো ফরম্যাট সঠিক নয় (উদাহরণ: username/sami-redmi15-android)।"
+            return false
+        }
+        val finalUrl = validUrl ?: ""
+        val finalRepo = validRepo ?: ""
+        _syncBaseUrl.value = finalUrl
+        _githubRepoSlug.value = finalRepo
+        vault.putString(SecureVault.KEY_SYNC_BASE_URL, finalUrl)
+        vault.putString(SecureVault.KEY_GITHUB_REPO, finalRepo)
+        checkSyncAndUpdatesNow()
+        return true
+    }
+
+    fun checkSyncAndUpdatesNow() {
+        if (_isSyncing.value) return
+        viewModelScope.launch {
+            _isSyncing.value = true
+            when (val res = updateSyncManager.syncAndCheckUpdates(_syncBaseUrl.value, _githubRepoSlug.value)) {
+                is SyncAndUpdateOutcome.Ready -> {
+                    _remoteConfig.value = res.config
+                    _updateInfo.value = res.update
+                    _syncStatusLabel.value = "${res.sourceLabel} · ${res.update.noticeBengali}"
+                }
+                is SyncAndUpdateOutcome.OfflineOrError -> {
+                    _syncStatusLabel.value = res.messageBengali
+                }
+            }
+            _isSyncing.value = false
+        }
+    }
+
+    fun canInstallUpdates(): Boolean = updateSyncManager.canRequestPackageInstalls()
+
+    fun openInstallPermissionSettings() = updateSyncManager.openInstallPermissionSettings()
+
+    fun installAvailableUpdate() {
+        val dlUrl = _updateInfo.value?.apkDownloadUrl ?: return
+        if (!updateSyncManager.canRequestPackageInstalls()) {
+            _voiceNotice.value = "আপডেট ইনস্টলের জন্য প্রথমে 'Install unknown apps' অনুমতি চালু করুন, স্যার।"
+            updateSyncManager.openInstallPermissionSettings()
+            return
+        }
+        if (_isDownloadingUpdate.value) return
+        viewModelScope.launch {
+            _isDownloadingUpdate.value = true
+            _downloadProgress.value = 0
+            val result = updateSyncManager.downloadAndLaunchApkInstall(
+                downloadUrl = dlUrl,
+                syncOrigin = _syncBaseUrl.value,
+                onProgress = { pct -> _downloadProgress.value = pct }
+            )
+            _isDownloadingUpdate.value = false
+            result.onFailure { err ->
+                _voiceNotice.value = err.message ?: "আপডেট ডাউনলোড করা যায়নি, স্যার।"
+            }
         }
     }
 
@@ -407,6 +612,7 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         EmergencyStopController.unregisterListener(emergencyListener)
+        cameraMonitor.stop()
         runCatching { manualRecognizer?.destroy() }
         voiceOutput.shutdown()
         super.onCleared()

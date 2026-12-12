@@ -47,8 +47,12 @@ class SamiVoiceService : Service() {
         super.onCreate()
         app = application as SamiApplication
         wakeWordEngine = SpeechRecognizerWakeEngine(this)
-        voiceOutput = VoiceOutputManager(this).apply {
+        voiceOutput = VoiceOutputManager(
+            context = this,
+            apiKeyProvider = { app.vault.getDecrypted(SecureVault.KEY_GEMINI_API) }
+        ).apply {
             speechRate = app.vault.getString(SecureVault.KEY_TTS_SPEECH_RATE, "1.0").toFloatOrNull() ?: 1.0f
+            voiceProfile = app.vault.getString(SecureVault.KEY_VOICE_PROFILE, "Kore").ifBlank { "Kore" }
         }
 
         val actionRegistry = ActionRegistry(
@@ -59,7 +63,8 @@ class SamiVoiceService : Service() {
         )
         val geminiProvider = GeminiProvider(
             apiKeyProvider = { app.vault.getDecrypted(SecureVault.KEY_GEMINI_API) },
-            modelProvider = { app.vault.getString(SecureVault.KEY_GEMINI_MODEL, GeminiProvider.DEFAULT_MODEL) }
+            modelProvider = { app.vault.getString(SecureVault.KEY_GEMINI_MODEL, GeminiProvider.DEFAULT_MODEL) },
+            personaProvider = { app.vault.getString(SecureVault.KEY_PERSONA, "stonic").ifBlank { "stonic" } }
         )
         agentEngine = AgentEngine(
             aiProvider = geminiProvider,
@@ -74,7 +79,7 @@ class SamiVoiceService : Service() {
                     putExtra(MainActivity.EXTRA_OPEN_CHAT, true)
                 }
                 runCatching { startActivity(openIntent) }
-                voiceOutput.speak("বস, ${req.summaryBengali}। অনুগ্রহ করে অ্যাপে অনুমোদন দিন।")
+                voiceOutput.speak("স্যার, ${req.summaryBengali}। অনুগ্রহ করে অ্যাপে অনুমোদন দিন।")
             }
         )
 
@@ -100,7 +105,7 @@ class SamiVoiceService : Service() {
             onWakeWordDetected = {
                 wakeWordEngine.pause()
                 voiceOutput.speak(
-                    text = "জি বস, বলুন। আমি শুনছি।",
+                    text = "জি স্যার, বলুন। আমি শুনছি।",
                     onDone = { wakeWordEngine.resume() }
                 )
             },
@@ -125,7 +130,8 @@ class SamiVoiceService : Service() {
                     ConversationEntity(role = "USER", text = transcript, viaVoice = true)
                 )
                 val memoryEnabled = app.vault.getBoolean(SecureVault.KEY_MEMORY_ENABLED, true)
-                val reply = agentEngine.handleUserInput(transcript, memoryEnabled)
+                val activePersona = app.vault.getString(SecureVault.KEY_PERSONA, "stonic").ifBlank { "stonic" }
+                val reply = agentEngine.handleUserInput(transcript, memoryEnabled, activePersona)
                 app.database.conversationDao().insert(
                     ConversationEntity(role = "SAMI", text = reply, viaVoice = true)
                 )
@@ -135,7 +141,7 @@ class SamiVoiceService : Service() {
                 )
             } catch (_: Exception) {
                 voiceOutput.speak(
-                    text = "দুঃখিত বস, ব্যাকগ্রাউন্ড কমান্ডটি চালাতে সমস্যা হয়েছে।",
+                    text = "দুঃখিত স্যার, ব্যাকগ্রাউন্ড কমান্ডটি চালাতে সমস্যা হয়েছে।",
                     onDone = { wakeWordEngine.resume() }
                 )
             }

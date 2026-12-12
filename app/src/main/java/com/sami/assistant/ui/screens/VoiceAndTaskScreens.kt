@@ -1,6 +1,7 @@
 package com.sami.assistant.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,12 +34,15 @@ import com.sami.assistant.ui.SamiViewModel
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VoiceAssistantScreen(vm: SamiViewModel) {
+    val context = LocalContext.current
     val bgListening by vm.backgroundListening.collectAsState()
     val bgError by vm.backgroundServiceError.collectAsState()
     val handsFree by vm.handsFreeEnabled.collectAsState()
     val ttsEnabled by vm.ttsEnabled.collectAsState()
     val voiceProfile by vm.voiceProfile.collectAsState()
     val persona by vm.persona.collectAsState()
+    val activeEngine by vm.activeVoiceEngine.collectAsState()
+    val apiKeyState by vm.apiKeyState.collectAsState()
     val messages by vm.messages.collectAsState()
     val speechRate by vm.ttsRate.collectAsState()
 
@@ -154,7 +160,7 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
             Switch(checked = ttsEnabled, onCheckedChange = { vm.setTtsEnabled(it) })
         }
 
-        // Personality & Voice Selector
+        // Personality & Voice Selector with immediate audible sample preview
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -167,7 +173,7 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("পার্সোনালিটি ও কণ্ঠস্বর", color = SamiColors.TextPrimary, fontWeight = FontWeight.SemiBold)
                 OutlinedButton(
-                    onClick = { vm.replaySpeech("আসসালামু আলাইকুম, বস! আমি সামি। আপনার সব কাজে সাহায্য করতে প্রস্তুত আছি।") },
+                    onClick = { vm.replaySpeech("আসসালামু আলাইকুম, স্যার! আমি সামি। আপনার সব কাজে সাহায্য করতে প্রস্তুত আছি।") },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Icon(Icons.Default.VolumeUp, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -175,6 +181,8 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
                     Text("কণ্ঠ পরীক্ষা", fontSize = 12.sp)
                 }
             }
+
+            Text("অপশনে ট্যাপ করলেই সামি সাথে সাথে সেই স্টাইল ও কণ্ঠে কথা বলে শোনাবে:", color = SamiColors.TextMuted, fontSize = 11.sp)
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(
@@ -185,7 +193,7 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
                 ).forEach { (id, label) ->
                     FilterChip(
                         selected = persona == id,
-                        onClick = { vm.setPersona(id) },
+                        onClick = { vm.setPersona(id, preview = true) },
                         label = { Text(label, fontSize = 12.sp) }
                     )
                 }
@@ -200,9 +208,32 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
                 ).forEach { (id, label) ->
                     FilterChip(
                         selected = voiceProfile == id,
-                        onClick = { vm.setVoiceProfile(id) },
+                        onClick = { vm.setVoiceProfile(id, preview = true) },
                         label = { Text(label, fontSize = 12.sp) }
                     )
+                }
+            }
+
+            Text(
+                text = if (apiKeyState.isNotBlank()) "বর্তমান ভয়েস ইঞ্জিন: Gemini আসল AI কণ্ঠ ($voiceProfile) ✓" else "বর্তমান ভয়েস ইঞ্জিন: $activeEngine",
+                color = SamiColors.CyanGlow,
+                fontSize = 11.sp
+            )
+
+            if (apiKeyState.isBlank()) {
+                Text(
+                    text = "নোট: অফলাইন মোডে ফোনের Google TTS বাংলা ভয়েস ব্যবহৃত হয়। ফোনে নারী কণ্ঠ না শোনা গেলে API Key দিলে আসল তরুণী AI কণ্ঠ পাবেন, অথবা নিচের বাটন থেকে Google TTS-এ বাংলা নারী ভয়েস নির্বাচন করুন।",
+                    color = SamiColors.TextMuted,
+                    fontSize = 11.sp
+                )
+                OutlinedButton(onClick = {
+                    runCatching {
+                        context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }) {
+                    Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("ফোনের TTS ভয়েস সেটিংস খুলুন", fontSize = 11.sp)
                 }
             }
         }
@@ -213,7 +244,7 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
         Text("ভয়েস কমান্ড ইতিহাস", fontWeight = FontWeight.SemiBold, color = SamiColors.CyanGlow)
         val voiceHistory = messages.filter { it.viaVoice && it.role == "USER" }.reversed().take(12)
         if (voiceHistory.isEmpty()) {
-            Text("এখনো কোনো ভয়েস কমান্ড নেই। হোমে গিয়ে মাইকে কথা বলুন।", color = SamiColors.TextMuted, fontSize = 12.sp)
+            Text("এখনো কোনো ভয়েস কমান্ড নেই। হোমে গিয়ে মাইকে কথা বলুন।", color = SamiColors.TextMuted, fontSize = 12.sp)
         } else {
             voiceHistory.forEach { item ->
                 Text("• ${item.text} (${BengaliDateTime.formatEpochMillis(item.createdAtMillis)})", color = SamiColors.TextMuted, fontSize = 13.sp)

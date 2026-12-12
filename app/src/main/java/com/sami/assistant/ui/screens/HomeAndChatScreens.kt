@@ -15,11 +15,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
@@ -34,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.sami.assistant.automation.CameraPresenceState
 import com.sami.assistant.core.BengaliDateTime
 import com.sami.assistant.data.ConversationEntity
 import com.sami.assistant.ui.SamiColors
@@ -65,11 +69,19 @@ fun HomeScreen(
     val handsFree by vm.handsFreeEnabled.collectAsState()
     val ttsEnabled by vm.ttsEnabled.collectAsState()
     val proactiveCare by vm.proactiveCareEnabled.collectAsState()
+    val cameraGuardEnabled by vm.cameraGuardEnabled.collectAsState()
+    val cameraState by vm.cameraState.collectAsState()
+    val cameraError by vm.cameraError.collectAsState()
+    val needsCamPrompt by vm.needsCameraPermissionPrompt.collectAsState()
     val voiceProfile by vm.voiceProfile.collectAsState()
     val persona by vm.persona.collectAsState()
     val apiKeyState by vm.apiKeyState.collectAsState()
     val voiceNotice by vm.voiceNotice.collectAsState()
     val needsMicPrompt by vm.needsMicPermissionPrompt.collectAsState()
+    val updateInfo by vm.updateInfo.collectAsState()
+    val remoteConfig by vm.remoteConfig.collectAsState()
+    val isDownloadingUpdate by vm.isDownloadingUpdate.collectAsState()
+    val downloadProgress by vm.downloadProgress.collectAsState()
     val messages by vm.messages.collectAsState()
     val tasks by vm.tasks.collectAsState()
 
@@ -86,9 +98,24 @@ fun HomeScreen(
         }
     }
 
+    val camPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        vm.consumeCameraPermissionPrompt()
+        if (granted) {
+            vm.toggleCameraGuard(true)
+        }
+    }
+
     LaunchedEffect(needsMicPrompt) {
         if (needsMicPrompt) {
             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(needsCamPrompt) {
+        if (needsCamPrompt) {
+            camPermLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -102,7 +129,7 @@ fun HomeScreen(
         StonicHudDialog(
             status = status,
             latestReply = messages.lastOrNull { it.role == "SAMI" }?.text
-                ?: "বস, আমি প্রস্তুত আছি। মাইকে ট্যাপ করে বলুন।",
+                ?: "স্যার, আমি প্রস্তুত আছি। মাইকে ট্যাপ করে বলুন।",
             ttsEnabled = ttsEnabled,
             handsFree = handsFree,
             onMicClick = { vm.startManualVoiceCapture() },
@@ -154,7 +181,6 @@ fun HomeScreen(
 
                     Spacer(Modifier.height(12.dp))
 
-                    // Control Buttons Row with clear ON/OFF indicators
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -213,7 +239,6 @@ fun HomeScreen(
 
                     Spacer(Modifier.height(16.dp))
 
-                    // Interactive Animated Reactor Orb
                     VoiceOrb(
                         status = status,
                         orbSize = 188.dp,
@@ -262,42 +287,78 @@ fun HomeScreen(
 
                     Spacer(Modifier.height(10.dp))
 
-                    // Presence & Proactive Care Card matching Screenshot 2's camera/presence card
+                    // Real Native Camera Presence Guard Card (Matches Screenshot 2 of Web Preview)
+                    val camStatusText = when {
+                        cameraError != null -> cameraError!!
+                        cameraState == CameraPresenceState.PRESENT -> "সামনে আছেন ✓"
+                        cameraState == CameraPresenceState.AWAY -> "সামনে নেই · খোঁজ নিচ্ছে"
+                        cameraState == CameraPresenceState.STARTING -> "ক্যামেরা চালু হচ্ছে..."
+                        else -> "ক্যামেরা বন্ধ"
+                    }
+                    val camStatusColor = when {
+                        cameraError != null -> Color(0xFFFBBF24)
+                        cameraState == CameraPresenceState.PRESENT -> SamiColors.SuccessGreen
+                        cameraState == CameraPresenceState.AWAY -> Color(0xFFFDE68A)
+                        else -> SamiColors.TextMuted
+                    }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(SamiColors.DeepBlack)
                             .border(1.dp, SamiColors.BorderNavy, RoundedCornerShape(14.dp))
-                            .clickable { vm.setProactiveCare(!proactiveCare) }
+                            .clickable { vm.toggleCameraGuard(!cameraGuardEnabled) }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "স্টনিক উপস্থিতি ও যত্ন প্রহরী",
-                                color = SamiColors.TextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (proactiveCare) "সক্রিয় · কাজের ও সময়ের খোঁজ রাখবে" else "বন্ধ · প্রয়োজনে চালু করুন",
-                                color = SamiColors.TextMuted,
-                                fontSize = 11.sp
-                            )
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(SamiColors.DarkNavy)
+                                    .border(1.dp, SamiColors.BorderNavy, RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Visibility,
+                                    contentDescription = null,
+                                    tint = if (cameraGuardEnabled) SamiColors.CyanGlow else SamiColors.TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "ক্যামেরা প্রহরা (না দেখলে খুঁজবে)",
+                                    color = SamiColors.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = camStatusText,
+                                    color = camStatusColor,
+                                    fontSize = 11.sp
+                                )
+                            }
                         }
+                        Spacer(Modifier.width(8.dp))
                         HomeStatusChip(
-                            active = proactiveCare,
-                            label = if (proactiveCare) "চালু ✓" else "বন্ধ",
-                            icon = { Icon(Icons.Default.Favorite, contentDescription = null, modifier = Modifier.size(13.dp)) },
-                            onClick = { vm.setProactiveCare(!proactiveCare) }
+                            active = cameraGuardEnabled,
+                            label = if (cameraGuardEnabled) "চালু ✓" else "বন্ধ",
+                            icon = { Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(13.dp)) },
+                            onClick = { vm.toggleCameraGuard(!cameraGuardEnabled) }
                         )
                     }
 
                     // Inline API Key helper card when key is not saved yet
                     if (apiKeyState.isBlank()) {
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(10.dp))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -310,7 +371,7 @@ fun HomeScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "পূর্ণ AI চ্যাটের জন্য ফ্রি Gemini Key দিন",
+                                    text = "আসল তরুণী AI কণ্ঠ ও পূর্ণ চ্যাটের জন্য ফ্রি Gemini Key দিন",
                                     color = SamiColors.TextPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -335,7 +396,46 @@ fun HomeScreen(
                         }
                     }
 
-                    // Voice error / permission notice
+                    updateInfo?.takeIf { it.hasUpdate }?.let { upd ->
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0A2E23))
+                                .border(1.dp, SamiColors.SuccessGreen.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "নতুন ভার্সন v${upd.latestVersionName} পাওয়া গেছে!",
+                                    color = Color(0xFFA7F3D0),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (isDownloadingUpdate) "ডাউনলোড হচ্ছে: ${BengaliDateTime.toBengaliDigits(downloadProgress)}%" else "ZIP ছাড়াই সরাসরি ইনস্টল করুন",
+                                    color = SamiColors.TextMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = { vm.installAvailableUpdate() },
+                                enabled = !isDownloadingUpdate,
+                                colors = ButtonDefaults.buttonColors(containerColor = SamiColors.SuccessGreen),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = SamiColors.DeepBlack, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isDownloadingUpdate) "$downloadProgress%" else "আপডেট", color = SamiColors.DeepBlack, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
                     voiceNotice?.let { notice ->
                         Spacer(Modifier.height(10.dp))
                         Text(
@@ -354,13 +454,13 @@ fun HomeScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // Quick Bengali Command Chips
+                    val activeQuickCmds = remoteConfig?.quickCommands?.takeIf { it.isNotEmpty() } ?: HOME_QUICK_COMMANDS
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        HOME_QUICK_COMMANDS.forEach { cmd ->
+                        activeQuickCmds.forEach { cmd ->
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
@@ -376,7 +476,6 @@ fun HomeScreen(
                 }
             }
 
-            // Recent conversation header row
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -396,13 +495,15 @@ fun HomeScreen(
             }
 
             if (messages.isEmpty()) {
+                val greetingText = remoteConfig?.greetingBn?.takeIf { it.isNotBlank() }
+                    ?: "আসসালামু আলাইকুম, স্যার! আমি সামি। উপরের যেকোনো বাটনে চাপ দিন অথবা নিচে লিখে বা মাইকে কথা বলুন।"
                 item {
                     ChatBubble(
                         msg = ConversationEntity(
                             role = "SAMI",
-                            text = "আসসালামু আলাইকুম, বস! আমি সামি। উপরের যেকোনো বাটনে চাপ দিন অথবা নিচে লিখে বা মাইকে কথা বলুন।"
+                            text = greetingText
                         ),
-                        onReplay = { vm.replaySpeech("আসসালামু আলাইকুম, বস! আমি সামি।") }
+                        onReplay = { vm.replaySpeech(greetingText) }
                     )
                 }
             } else {
@@ -415,7 +516,6 @@ fun HomeScreen(
             }
         }
 
-        // Bottom Input Bar
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier

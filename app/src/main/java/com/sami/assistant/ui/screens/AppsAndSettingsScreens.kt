@@ -31,6 +31,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.sami.assistant.BuildConfig
 import com.sami.assistant.ai.GeminiProvider
 import com.sami.assistant.automation.SamiAccessibilityService
 import com.sami.assistant.automation.SamiNotificationListener
@@ -190,6 +191,9 @@ fun PrivacyAndPermissionsScreen(vm: SamiViewModel) {
     val hasMic = remember(refreshTick) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
+    val hasCam = remember(refreshTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    }
     val hasNotif = remember(refreshTick) {
         Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     }
@@ -216,10 +220,10 @@ fun PrivacyAndPermissionsScreen(vm: SamiViewModel) {
         )
 
         PermissionActionCard(
-            title = "১. মাইক্রোফোন ও বিজ্ঞপ্তি (ভয়েস + ব্যাকগ্রাউন্ড)",
-            status = if (hasMic && hasNotif) "চালু আছে ✓" else "অনুমতি প্রয়োজন",
-            isGranted = hasMic && hasNotif,
-            buttonLabel = "মাইক্রোফোন ও বিজ্ঞপ্তির অনুমতি দিন",
+            title = "১. মাইক্রোফোন, ক্যামেরা ও বিজ্ঞপ্তি (ভয়েস + ক্যামেরা প্রহরা)",
+            status = if (hasMic && hasCam && hasNotif) "সবগুলো চালু আছে ✓" else "অনুমতি প্রয়োজন",
+            isGranted = hasMic && hasCam && hasNotif,
+            buttonLabel = "মাইক্রোফোন, ক্যামেরা ও বিজ্ঞপ্তির অনুমতি দিন",
             onClick = {
                 val perms = buildList {
                     add(Manifest.permission.RECORD_AUDIO)
@@ -337,20 +341,118 @@ private fun PermissionActionCard(
 
 @Composable
 fun AssistantSettingsScreen(vm: SamiViewModel) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val syncBaseUrl by vm.syncBaseUrl.collectAsState()
+    val githubRepo by vm.githubRepoSlug.collectAsState()
+    val syncStatus by vm.syncStatusLabel.collectAsState()
+    val isSyncing by vm.isSyncing.collectAsState()
+    val updateInfo by vm.updateInfo.collectAsState()
+    val remoteConfig by vm.remoteConfig.collectAsState()
+    val isDownloading by vm.isDownloadingUpdate.collectAsState()
+    val downloadProgress by vm.downloadProgress.collectAsState()
+
+    var urlInput by remember(syncBaseUrl) { mutableStateOf(syncBaseUrl) }
+    var repoInput by remember(githubRepo) { mutableStateOf(githubRepo) }
+    var resumeTick by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val canInstall = remember(resumeTick, isSyncing, isDownloading) { vm.canInstallUpdates() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(SamiColors.DeepBlack)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("অ্যাসিস্ট্যান্ট সেটিংস", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SamiColors.TextPrimary)
-        Spacer(Modifier.height(10.dp))
+        Text("অ্যাসিস্ট্যান্ট ও অটো-আপডেট সেটিংস", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SamiColors.TextPrimary)
         Text("• ওয়েক-ওয়ার্ড: \"সামি\" (অপরিবর্তনীয়)", color = SamiColors.TextPrimary)
-        Text("• প্রাথমিক ভাষা: বাংলা (বাংলাদেশ)", color = SamiColors.TextPrimary)
-        Text("• কণ্ঠস্বর: সামি (Kore · স্বাভাবিক নারী কণ্ঠস্বর)", color = SamiColors.CyanGlow)
+        Text("• প্রাথমিক ভাষা: বাংলা (বাংলাদেশ) · সম্বোধন: স্যার", color = SamiColors.TextPrimary)
+        Text("• বর্তমান অ্যাপ ভার্সন: v${BuildConfig.VERSION_NAME} (রিমোট কনফিগ v${remoteConfig?.configVersion ?: 2})", color = SamiColors.CyanGlow, fontSize = 13.sp)
         Text("• অফলাইন মোড: API Key না থাকলেও স্ক্রিন/টর্চ/ভলিউম/নোট/খসড়া কমান্ড কাজ করে", color = SamiColors.TextMuted, fontSize = 13.sp)
-        Spacer(Modifier.height(14.dp))
+
+        Spacer(Modifier.height(4.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(SamiColors.DarkNavy)
+                .border(1.dp, SamiColors.BorderNavy, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("রিপাবলিশ রিমোট সিঙ্ক ও ১-ট্যাপ ইন-অ্যাপ আপডেট", color = SamiColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text(syncStatus, color = SamiColors.CyanGlow, fontSize = 12.sp)
+
+            OutlinedTextField(
+                value = repoInput,
+                onValueChange = { repoInput = it },
+                label = { Text("GitHub রিপো (উদাহরণ: username/sami-redmi15-android)", fontSize = 11.sp) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+
+            OutlinedTextField(
+                value = urlInput,
+                onValueChange = { urlInput = it },
+                label = { Text("রিমোট সিঙ্ক সার্ভার URL (https://...)", fontSize = 11.sp) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { vm.saveSyncSettings(urlInput, repoInput) },
+                    enabled = !isSyncing
+                ) {
+                    Text(if (isSyncing) "যাচাই হচ্ছে..." else "সিঙ্ক ও আপডেট খুঁজুন", fontSize = 12.sp)
+                }
+                if (!canInstall) {
+                    OutlinedButton(onClick = { vm.openInstallPermissionSettings() }) {
+                        Text("ইনস্টল অনুমতি দিন", fontSize = 12.sp)
+                    }
+                }
+            }
+
+            updateInfo?.let { upd ->
+                if (upd.hasUpdate) {
+                    Button(
+                        onClick = { vm.installAvailableUpdate() },
+                        enabled = !isDownloading,
+                        colors = ButtonDefaults.buttonColors(containerColor = SamiColors.SuccessGreen)
+                    ) {
+                        Text(
+                            text = if (isDownloading) "ডাউনলোড হচ্ছে: $downloadProgress%" else "১-ট্যাপে আপডেট ইনস্টল করুন (v${upd.latestVersionName})",
+                            color = SamiColors.DeepBlack,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                upd.releasePageUrl?.let { relUrl ->
+                    OutlinedButton(onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(relUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }) {
+                        Text("GitHub Release পেজ খুলুন", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
         Button(
             onClick = { vm.stopSpeakingOrAction() },
             colors = ButtonDefaults.buttonColors(containerColor = SamiColors.DangerRed)

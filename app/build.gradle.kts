@@ -14,8 +14,10 @@ android {
         applicationId = "com.sami.assistant"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+        val computedCode = if (ciRunNumber != null) ciRunNumber + 1 else 2
+        versionCode = computedCode
+        versionName = "1.0.$computedCode"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

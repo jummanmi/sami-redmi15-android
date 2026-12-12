@@ -26,12 +26,16 @@ class AgentEngine(
     private val onApprovalNeeded: (PendingApprovalRequest) -> Unit
 ) {
 
-    suspend fun handleUserInput(input: String, memoryEnabled: Boolean): String {
+    suspend fun handleUserInput(
+        input: String,
+        memoryEnabled: Boolean,
+        persona: String = "stonic"
+    ): String {
         if (EmergencyStopController.halted.value) {
             EmergencyStopController.reset()
         }
 
-        when (val local = LocalCommandRouter.route(input)) {
+        when (val local = LocalCommandRouter.route(input, persona)) {
             is LocalCommandRouter.LocalMatch.DirectReply -> {
                 if (local.stopVoice) EmergencyStopController.triggerEmergencyStop()
                 return local.text

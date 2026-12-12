@@ -3,4 +3,6 @@
     <string name="accessibility_service_label">SAMI UI অটোমেশন</string>
     <string name="accessibility_service_description">ব্যবহারকারীর অনুমতি সাপেক্ষে সামি-কে স্ক্রিনের লেখা পড়া, ট্যাপ করা, স্ক্রল করা এবং ইনপুট ফিল্ডে লেখা পূরণের অনুমতি দেয়। আপনি যেকোনো সময় এটি বন্ধ করতে পারেন।</string>
     <string name="notification_listener_label">SAMI নোটিফিকেশন সারসংক্ষেপ</string>
+    <string name="sami_github_repo" translatable="false">jummanmi/sami-redmi15-android</string>
+    <string name="sami_sync_url" translatable="false">https://ais-pre-eywutjooeght6izumgtcqg-10262049746.asia-northeast1.run.app</string>
 </resources>

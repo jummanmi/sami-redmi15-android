@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main, master ]
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -13,10 +16,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Restore consistent debug signing keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: sami-debug-keystore-v1
 
       - name: Ensure Android SDK 35 and Licenses
         run: |
@@ -24,7 +33,7 @@ jobs:
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
           mkdir -p "$SDK_DIR/licenses"
-          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" > "$SDK_DIR/licenses/android-sdk-license"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a4481e\n" > "$SDK_DIR/licenses/android-sdk-license"
           SDKMGR="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
           if [ -n "$SDKMGR" ]; then
             yes | "$SDKMGR" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
@@ -39,8 +48,27 @@ jobs:
       - name: Run unit tests and build Debug APK
         run: gradle --no-daemon --console=plain testDebugUnitTest assembleDebug
 
-      - name: Upload SAMI Debug APK
+      - name: Upload SAMI Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: SAMI-Redmi15-Debug-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish GitHub Release for In-App Auto-Update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER_CODE=$((GITHUB_RUN_NUMBER + 1))
+          TAG="v1.0.${VER_CODE}"
+          cp app/build/outputs/apk/debug/app-debug.apk SAMI-Redmi15.apk
+          printf '{"versionCode":%s,"versionName":"1.0.%s","apkUrl":"https://github.com/%s/releases/download/%s/SAMI-Redmi15.apk"}\n' \
+            "$VER_CODE" "$VER_CODE" "${{ github.repository }}" "$TAG" > update-manifest.json
+          ASSETS="SAMI-Redmi15.apk update-manifest.json"
+          if [ -f sami-remote-config.json ]; then
+            ASSETS="$ASSETS sami-remote-config.json"
+          fi
+          gh release delete "$TAG" --yes >/dev/null 2>&1 || true
+          gh release create "$TAG" $ASSETS \
+            --title "SAMI Redmi 15 $TAG" \
+            --notes "Automated SAMI Redmi 15 Release ($TAG)" \
+            --latest
