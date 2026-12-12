@@ -272,7 +272,8 @@ class VoiceOutputManager(
                 .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
                 .build()
 
-            try {
+            var abortAuth = false
+            val attemptResult: TtsAudioResult? = try {
                 httpClient.newCall(request).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
@@ -282,9 +283,9 @@ class VoiceOutputManager(
                             else -> "AI TTS HTTP ${resp.code}"
                         }
                         if (resp.code == 401 || resp.code == 403) {
-                            return TtsAudioResult(null, errorReason = lastErr)
+                            abortAuth = true
                         }
-                        continue
+                        return@use null
                     }
                     val obj = json.parseToJsonElement(raw).jsonObject
                     val b64 = obj["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
@@ -295,12 +296,17 @@ class VoiceOutputManager(
                     if (!b64.isNullOrBlank()) {
                         val decoded = Base64.decode(b64, Base64.DEFAULT)
                         val (pcm, rate) = extractPcmAndSampleRate(decoded)
-                        return TtsAudioResult(pcm, rate, null)
+                        TtsAudioResult(pcm, rate, null)
+                    } else {
+                        null
                     }
                 }
             } catch (_: Exception) {
                 lastErr = "অফলাইন/নেটওয়ার্ক ত্রুটি"
+                null
             }
+            if (attemptResult != null) return attemptResult
+            if (abortAuth) return TtsAudioResult(null, errorReason = lastErr)
         }
         return TtsAudioResult(null, errorReason = lastErr)
     }
