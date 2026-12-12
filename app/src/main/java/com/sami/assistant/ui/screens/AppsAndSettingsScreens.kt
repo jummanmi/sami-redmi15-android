@@ -1,0 +1,315 @@
+package com.sami.assistant.ui.screens
+
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.sami.assistant.ai.GeminiProvider
+import com.sami.assistant.automation.SamiAccessibilityService
+import com.sami.assistant.automation.SamiNotificationListener
+import com.sami.assistant.ui.SamiColors
+import com.sami.assistant.ui.SamiViewModel
+
+@Composable
+fun ConnectedAppsScreen(vm: SamiViewModel) {
+    val notifs by SamiNotificationListener.recentNotifications.collectAsState()
+    val notifConnected by SamiNotificationListener.isConnected.collectAsState()
+    val context = LocalContext.current
+
+    Column(modifier = Modifier.fillMaxSize().background(SamiColors.DeepBlack).padding(16.dp)) {
+        Text("সংযুক্ত অ্যাপস ও সোশ্যাল খসড়া", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SamiColors.TextPrimary)
+        Text("WhatsApp, Telegram, Facebook, Messenger, YouTube, Gmail — প্রতিটি বার্তা পাঠানোর আগে আপনার অনুমোদন নেওয়া হয়।", color = SamiColors.TextMuted, fontSize = 12.sp)
+        Spacer(Modifier.height(10.dp))
+
+        if (!notifConnected) {
+            Button(onClick = {
+                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }) { Text("নোটিফিকেশন সারসংক্ষেপের অনুমতি দিন") }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Button(onClick = {
+            vm.sendUserPrompt("হোয়াটসঅ্যাপে একটি শুভেচ্ছা বার্তার খসড়া তৈরি করো")
+        }) { Text("নমুনা খসড়া পরীক্ষা করুন") }
+
+        Spacer(Modifier.height(12.dp))
+        Text("সাম্প্রতিক নোটিফিকেশন (${notifs.size})", color = SamiColors.CyanGlow)
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(notifs) { n ->
+                Column(modifier = Modifier.fillMaxWidth().background(SamiColors.DarkNavy).padding(10.dp)) {
+                    Text("${n.title} (${n.packageName})", color = SamiColors.SoftBlue, fontSize = 12.sp)
+                    Text(n.text, color = SamiColors.TextPrimary, fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ApiSettingsScreen(vm: SamiViewModel) {
+    val savedKey by vm.apiKeyState.collectAsState()
+    val savedModel by vm.selectedModel.collectAsState()
+    var keyInput by remember(savedKey) { mutableStateOf(savedKey) }
+    var modelInput by remember(savedModel) { mutableStateOf(savedModel) }
+    var savedNotice by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SamiColors.DeepBlack)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+    ) {
+        Text("AI ও API সেটিংস", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SamiColors.TextPrimary)
+        Text("আপনার নিজস্ব Google AI Studio ফ্রি-টিয়ার API Key ব্যবহার করুন (ফোন Keystore-এ এনক্রিপ্টেড থাকে)। ফ্রি-টিয়ারে প্রতি মিনিট ও দৈনিক অনুরোধের সীমা থাকে; কোটা শেষ হলে ৪২৯ ত্রুটি দেখাবে এবং লোকাল অফলাইন কমান্ড চালু থাকবে।", color = SamiColors.TextMuted, fontSize = 12.sp)
+        Spacer(Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = keyInput,
+            onValueChange = { keyInput = it; savedNotice = false },
+            label = { Text("Gemini API Key") },
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+        Spacer(Modifier.height(10.dp))
+        Text("নির্দিষ্ট স্থির মডেল (পরিবর্তন না করলে এটিই থাকবে):", color = SamiColors.TextPrimary)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+            GeminiProvider.AVAILABLE_MODELS.forEach { m ->
+                FilterChip(
+                    selected = modelInput == m,
+                    onClick = { modelInput = m },
+                    label = {
+                        Text(
+                            if (m == GeminiProvider.DEFAULT_MODEL) "$m (দ্রুতগতির · প্রস্তাবিত)" else m,
+                            fontSize = 12.sp
+                        )
+                    }
+                )
+            }
+        }
+
+        Button(onClick = { vm.saveApiSettings(keyInput, modelInput); savedNotice = true }) {
+            Text("এনক্রিপ্টেড সংরক্ষণ করুন")
+        }
+        if (savedNotice) {
+            Text("সেটিংস নিরাপদে সংরক্ষিত হয়েছে।", color = SamiColors.SuccessGreen, modifier = Modifier.padding(top = 8.dp))
+        }
+    }
+}
+
+@Composable
+fun PrivacyAndPermissionsScreen(vm: SamiViewModel) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val screenConsent by vm.screenReadConsent.collectAsState()
+    var refreshTick by remember { mutableIntStateOf(0) }
+
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refreshTick++
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val hasMic = remember(refreshTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    }
+    val hasNotif = remember(refreshTick) {
+        Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    }
+    val canAccessibility = remember(refreshTick) { SamiAccessibilityService.instance != null }
+    val canWriteSettings = remember(refreshTick) { Settings.System.canWrite(context) }
+    val canDnd = remember(refreshTick) {
+        context.getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
+    }
+    val canOverlay = remember(refreshTick) { Settings.canDrawOverlays(context) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SamiColors.DeepBlack)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text("পূর্ণ সিস্টেম কন্ট্রোল ও অনুমতি", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SamiColors.TextPrimary)
+        Text(
+            "Redmi 15 (Android 16 / HyperOS 3)-এ পুরো ফোন নিয়ন্ত্রণের জন্য নিচের অনুমতিগুলো চালু করুন:",
+            color = SamiColors.TextMuted,
+            fontSize = 12.sp
+        )
+
+        PermissionActionCard(
+            title = "১. মাইক্রোফোন ও বিজ্ঞপ্তি (ভয়েস + ব্যাকগ্রাউন্ড)",
+            status = if (hasMic && hasNotif) "চালু আছে ✓" else "অনুমতি প্রয়োজন",
+            isGranted = hasMic && hasNotif,
+            buttonLabel = "মাইক্রোফোন ও বিজ্ঞপ্তির অনুমতি দিন",
+            onClick = {
+                val perms = buildList {
+                    add(Manifest.permission.RECORD_AUDIO)
+                    add(Manifest.permission.CAMERA)
+                    if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+                }.toTypedArray()
+                permLauncher.launch(perms)
+            }
+        )
+
+        PermissionActionCard(
+            title = "২. Accessibility Service (স্ক্রিন লক, ব্যাক, ট্যাপ, স্ক্রিনশট)",
+            status = if (canAccessibility) "চালু আছে ✓" else "বন্ধ আছে",
+            isGranted = canAccessibility,
+            buttonLabel = "Accessibility সেটিংস খুলুন",
+            onClick = {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        )
+
+        PermissionActionCard(
+            title = "৩. সিস্টেম সেটিংস পরিবর্তন (স্ক্রিনের আলো / ব্রাইটনেস)",
+            status = if (canWriteSettings) "চালু আছে ✓" else "অনুমতি প্রয়োজন",
+            isGranted = canWriteSettings,
+            buttonLabel = "Modify System Settings খুলুন",
+            onClick = {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        )
+
+        PermissionActionCard(
+            title = "৪. Do Not Disturb নিয়ন্ত্রণ (নীরব মোড)",
+            status = if (canDnd) "চালু আছে ✓" else "অনুমতি প্রয়োজন",
+            isGranted = canDnd,
+            buttonLabel = "DND অনুমতি খুলুন",
+            onClick = {
+                context.startActivity(
+                    Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        )
+
+        PermissionActionCard(
+            title = "৫. Display Over Other Apps (লক-স্ক্রিনে সাড়া)",
+            status = if (canOverlay) "চালু আছে ✓" else "সুপারিশকৃত",
+            isGranted = canOverlay,
+            buttonLabel = "Overlay অনুমতি খুলুন",
+            onClick = {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        )
+
+        PermissionActionCard(
+            title = "৬. ডিফল্ট ডিজিটাল অ্যাসিস্ট্যান্ট (পাওয়ার বাটন দিয়ে সামি)",
+            status = "সিস্টেম থেকে সেট করুন",
+            isGranted = true,
+            buttonLabel = "ডিফল্ট অ্যাসিস্ট্যান্ট সেটিংস",
+            onClick = {
+                val intent = Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(intent) }.onFailure {
+                    context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+        )
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("স্ক্রিনের লেখা পড়ার স্পষ্ট সম্মতি", color = SamiColors.TextPrimary, modifier = Modifier.weight(1f))
+            Switch(checked = screenConsent, onCheckedChange = { vm.setScreenReadConsent(it) })
+        }
+
+        Text("Xiaomi Redmi 15 (HyperOS 3) ব্যাটারি ও লক-স্ক্রিন নির্দেশিকা:", color = SamiColors.CyanGlow, fontWeight = FontWeight.SemiBold)
+        Text(
+            "ব্যাকগ্রাউন্ডে ভয়েস সার্ভিস ও স্ক্রিন কন্ট্রোল স্থায়ী রাখতে App Info → Battery saver → 'No restrictions', 'Autostart' এবং 'Show on Lock screen' সক্রিয় করুন। পিন/ফিঙ্গারপ্রিন্ট ছাড়া দ্রুত আনলকের জন্য Android Settings → Smart Lock / Extend Unlock ব্যবহার করতে পারেন।",
+            color = SamiColors.TextMuted,
+            fontSize = 12.sp
+        )
+        OutlinedButton(onClick = {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }) { Text("অ্যাপ ব্যাটারি ও অনুমতি সেটিংস খুলুন") }
+    }
+}
+
+@Composable
+private fun PermissionActionCard(
+    title: String,
+    status: String,
+    isGranted: Boolean,
+    buttonLabel: String,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(SamiColors.DarkNavy)
+            .padding(12.dp)
+    ) {
+        Text(title, color = SamiColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(status, color = if (isGranted) SamiColors.SuccessGreen else SamiColors.DangerRed, fontSize = 12.sp)
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(onClick = onClick) {
+            Text(buttonLabel, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+fun AssistantSettingsScreen(vm: SamiViewModel) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SamiColors.DeepBlack)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+    ) {
+        Text("অ্যাসিস্ট্যান্ট সেটিংস", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SamiColors.TextPrimary)
+        Spacer(Modifier.height(10.dp))
+        Text("• ওয়েক-ওয়ার্ড: \"সামি\" (অপরিবর্তনীয়)", color = SamiColors.TextPrimary)
+        Text("• প্রাথমিক ভাষা: বাংলা (বাংলাদেশ)", color = SamiColors.TextPrimary)
+        Text("• কণ্ঠস্বর: সামি (স্বাভাবিক নারী কণ্ঠস্বর)", color = SamiColors.CyanGlow)
+        Text("• অফলাইন মোড: API Key না থাকলেও স্ক্রিন/টর্চ/ভলিউম/নোট কমান্ড কাজ করে", color = SamiColors.TextMuted, fontSize = 13.sp)
+        Spacer(Modifier.height(14.dp))
+        Button(
+            onClick = { vm.stopSpeakingOrAction() },
+            colors = ButtonDefaults.buttonColors(containerColor = SamiColors.DangerRed)
+        ) { Text("সকল কাজ ও কণ্ঠস্বর এখনই থামান", color = SamiColors.TextPrimary) }
+    }
+}

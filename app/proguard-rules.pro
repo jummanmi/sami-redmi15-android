@@ -1,0 +1,4 @@
+-keepattributes *Annotation*
+-keep class kotlinx.serialization.** { *; }
+-keep class com.sami.assistant.ai.** { *; }
+-keep class com.sami.assistant.data.** { *; }

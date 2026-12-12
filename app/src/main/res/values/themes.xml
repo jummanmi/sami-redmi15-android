@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.SamiAssistant" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#050A14</item>
+        <item name="android:navigationBarColor">#050A14</item>
+    </style>
+</resources>
