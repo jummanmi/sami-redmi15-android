@@ -32,11 +32,28 @@ class SecureVault(context: Context) {
         return generator.generateKey()
     }
 
+    private fun resetKeyAlias() {
+        runCatching {
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (ks.containsAlias(alias)) ks.deleteEntry(alias)
+        }
+    }
+
     fun putEncrypted(key: String, plainText: String) {
-        if (plainText.isBlank()) {
+        val clean = plainText.trim()
+        if (clean.isBlank()) {
             prefs.edit().remove(key).apply()
             return
         }
+        try {
+            encryptAndSave(key, clean)
+        } catch (_: Exception) {
+            resetKeyAlias()
+            runCatching { encryptAndSave(key, clean) }
+        }
+    }
+
+    private fun encryptAndSave(key: String, plainText: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val iv = cipher.iv

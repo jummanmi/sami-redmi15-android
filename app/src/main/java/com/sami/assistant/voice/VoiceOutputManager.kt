@@ -129,7 +129,7 @@ class VoiceOutputManager(
 
         stopPlaybackOnly()
 
-        val apiKey = apiKeyProvider().trim()
+        val apiKey = apiKeyProvider().replace(Regex("\\s+"), "").trim()
         if (apiKey.isNotBlank()) {
             activeNeuralJob = scope.launch {
                 val pcmBytes = fetchGeminiTtsPcm(apiKey, text, voiceProfile)

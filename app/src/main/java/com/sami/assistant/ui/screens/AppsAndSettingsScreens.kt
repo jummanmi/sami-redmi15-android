@@ -17,6 +17,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -84,6 +88,7 @@ fun ApiSettingsScreen(vm: SamiViewModel) {
     var keyInput by remember(savedKey) { mutableStateOf(savedKey) }
     var modelInput by remember(savedModel) { mutableStateOf(savedModel) }
     var savedNotice by remember { mutableStateOf(false) }
+    var showKey by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -113,7 +118,15 @@ fun ApiSettingsScreen(vm: SamiViewModel) {
             value = keyInput,
             onValueChange = { keyInput = it; savedNotice = false },
             label = { Text("Gemini API Key (AIza...)") },
-            visualTransformation = PasswordVisualTransformation(),
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { showKey = !showKey }) {
+                    Icon(
+                        imageVector = if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = if (showKey) "Key লুকান" else "Key দেখুন"
+                    )
+                }
+            },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
         )

@@ -465,19 +465,21 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveApiSettings(apiKey: String, model: String) {
+        val cleanKey = apiKey.replace(Regex("\\s+"), "").trim()
         val cleanModel = if (model in GeminiProvider.AVAILABLE_MODELS) model else GeminiProvider.DEFAULT_MODEL
-        vault.putEncrypted(SecureVault.KEY_GEMINI_API, apiKey.trim())
+        vault.putEncrypted(SecureVault.KEY_GEMINI_API, cleanKey)
         vault.putString(SecureVault.KEY_GEMINI_MODEL, cleanModel)
-        _apiKeyState.value = apiKey.trim()
+        _apiKeyState.value = vault.getDecrypted(SecureVault.KEY_GEMINI_API).ifBlank { cleanKey }
         _selectedModel.value = cleanModel
         _apiTestResult.value = null
     }
 
     fun testAndSaveApiKey(apiKey: String, model: String) {
-        saveApiSettings(apiKey, model)
+        val cleanKey = apiKey.replace(Regex("\\s+"), "").trim()
+        saveApiSettings(cleanKey, model)
         viewModelScope.launch {
             _isTestingApi.value = true
-            _apiTestResult.value = geminiProvider.verifyApiKey(apiKey, model)
+            _apiTestResult.value = geminiProvider.verifyApiKey(cleanKey, model)
             _isTestingApi.value = false
         }
     }

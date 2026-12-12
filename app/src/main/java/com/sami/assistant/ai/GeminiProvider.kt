@@ -31,18 +31,61 @@ class GeminiProvider(
         isLenient = true
     }
 
+    private fun normalizeKey(raw: String): String =
+        raw.replace(Regex("\\s+"), "").trim()
+
+    private fun extractGoogleErrorMessage(rawBody: String): String {
+        return runCatching {
+            json.parseToJsonElement(rawBody).jsonObject["error"]?.jsonObject
+                ?.get("message")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        }.getOrDefault("")
+    }
+
+    private fun formatApiErrorBengali(statusCode: Int, model: String, googleMsg: String): String {
+        val lower = googleMsg.lowercase()
+        return when {
+            lower.contains("api key not valid") || lower.contains("api_key_invalid") ->
+                "API Key-টি সঠিক নয়। Google AI Studio (aistudio.google.com/apikey) থেকে সম্পূর্ণ Key কপি করে দিন।"
+            lower.contains("location is not supported") ->
+                "আপনার বর্তমান নেটওয়ার্ক লোকেশন থেকে Gemini API সমর্থিত নয়।"
+            lower.contains("referer") || lower.contains("restricted") || lower.contains("permission") || statusCode == 403 ->
+                "এই API Key-তে সীমাবদ্ধতা (Restriction) দেওয়া আছে বা Generative Language API চালু নেই।"
+            statusCode == 429 || lower.contains("quota") || lower.contains("resource_exhausted") ->
+                "ফ্রি-টিয়ার কোটা পূর্ণ হয়েছে (429)। কিছুক্ষণ পর চেষ্টা করুন অথবা gemini-2.5-flash-lite নির্বাচন করুন।"
+            statusCode == 404 ->
+                "নির্বাচিত মডেল '$model' পাওয়া যায়নি। gemini-2.5-flash নির্বাচন করুন।"
+            googleMsg.isNotBlank() ->
+                "ত্রুটি ($statusCode): ${googleMsg.take(120)}"
+            else ->
+                "সার্ভার ত্রুটি ($statusCode)। কিছুক্ষণ পর আবার চেষ্টা করুন।"
+        }
+    }
+
     suspend fun verifyApiKey(candidateKey: String, candidateModel: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-        val cleanKey = candidateKey.trim()
+        val cleanKey = normalizeKey(candidateKey)
         if (cleanKey.isBlank()) {
             return@withContext false to "দয়া করে প্রথমে আপনার Gemini API Key লিখুন।"
         }
         val model = candidateModel.takeIf { it in AVAILABLE_MODELS } ?: DEFAULT_MODEL
+        val firstTry = pingModel(cleanKey, model)
+        if (firstTry.first) return@withContext firstTry
+
+        // If selected model hits quota/404, also check lightweight fallback model
+        val fallback = if (model == FALLBACK_MODEL) DEFAULT_MODEL else FALLBACK_MODEL
+        val secondTry = pingModel(cleanKey, fallback)
+        if (secondTry.first) {
+            return@withContext true to "✓ সংযোগ সফল! ($fallback সক্রিয় রয়েছে — মডেল তালিকা থেকে এটি বাছুন)"
+        }
+        return@withContext firstTry
+    }
+
+    private fun pingModel(cleanKey: String, model: String): Pair<Boolean, String> {
         val bodyJson = buildJsonObject {
             put("contents", buildJsonArray {
                 add(buildJsonObject {
                     put("role", "user")
                     put("parts", buildJsonArray {
-                        add(buildJsonObject { put("text", "এক শব্দে উত্তর দিন: চালু") })
+                        add(buildJsonObject { put("text", "চালু") })
                     })
                 })
             })
@@ -52,13 +95,14 @@ class GeminiProvider(
             .addHeader("x-goog-api-key", cleanKey)
             .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
             .build()
-        return@withContext try {
+        return try {
             client.newCall(request).execute().use { response ->
-                when {
-                    response.isSuccessful -> true to "✓ সংযোগ সফল! $model সক্রিয় আছে।"
-                    response.code in listOf(400, 401, 403) -> false to "API Key সঠিক নয় বা অনুমতি নেই (${response.code})।"
-                    response.code == 429 -> false to "কোটা সীমা পূর্ণ হয়েছে (429)। কিছুক্ষণ পর চেষ্টা করুন।"
-                    else -> false to "সার্ভার ত্রুটি (${response.code})।"
+                val raw = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    true to "✓ সংযোগ সফল! $model সক্রিয় আছে।"
+                } else {
+                    val googleMsg = extractGoogleErrorMessage(raw)
+                    false to formatApiErrorBengali(response.code, model, googleMsg)
                 }
             }
         } catch (_: IOException) {
@@ -73,7 +117,7 @@ class GeminiProvider(
         memoriesSummary: String,
         recentHistory: String
     ): AIResult = withContext(Dispatchers.IO) {
-        val apiKey = apiKeyProvider().trim()
+        val apiKey = normalizeKey(apiKeyProvider())
         if (apiKey.isBlank()) {
             return@withContext AIResult.Error(
                 "NO_API_KEY",
@@ -121,11 +165,14 @@ class GeminiProvider(
             append("ব্যবহারকারীর নির্দেশ: $userText")
         }
 
-        val firstAttempt = invokeModel(apiKey, primaryModel, systemPrompt, fullPrompt)
+        val firstAttempt = invokeModel(apiKey, primaryModel, systemPrompt, fullPrompt, useSchema = true)
+        if (firstAttempt is AIResult.Error && firstAttempt.code == "SCHEMA_400") {
+            return@withContext invokeModel(apiKey, primaryModel, systemPrompt, fullPrompt, useSchema = false)
+        }
         if (firstAttempt is AIResult.Error && firstAttempt.code in setOf("HTTP_503", "QUOTA_429", "MODEL_404")) {
             delay(450L)
             val fallbackModel = if (primaryModel == FALLBACK_MODEL) DEFAULT_MODEL else FALLBACK_MODEL
-            return@withContext invokeModel(apiKey, fallbackModel, systemPrompt, fullPrompt)
+            return@withContext invokeModel(apiKey, fallbackModel, systemPrompt, fullPrompt, useSchema = true)
         }
         return@withContext firstAttempt
     }
@@ -134,8 +181,15 @@ class GeminiProvider(
         apiKey: String,
         model: String,
         systemPrompt: String,
-        fullPrompt: String
+        fullPrompt: String,
+        useSchema: Boolean
     ): AIResult {
+        val paramKeys = listOf(
+            "appName", "url", "query", "title", "content",
+            "minutesFromNow", "recurring", "hour", "minute", "label",
+            "seconds", "command", "target", "action",
+            "platform", "recipient", "message", "text", "direction"
+        )
         val responseSchema = buildJsonObject {
             put("type", "OBJECT")
             put("required", buildJsonArray { add("replyBengali") })
@@ -149,7 +203,14 @@ class GeminiProvider(
                         put("required", buildJsonArray { add("tool") })
                         put("properties", buildJsonObject {
                             put("tool", buildJsonObject { put("type", "STRING") })
-                            put("params", buildJsonObject { put("type", "OBJECT") })
+                            put("params", buildJsonObject {
+                                put("type", "OBJECT")
+                                put("properties", buildJsonObject {
+                                    paramKeys.forEach { k ->
+                                        put(k, buildJsonObject { put("type", "STRING") })
+                                    }
+                                })
+                            })
                             put("description", buildJsonObject { put("type", "STRING") })
                             put("requiresApproval", buildJsonObject { put("type", "BOOLEAN") })
                         })
@@ -170,7 +231,9 @@ class GeminiProvider(
             })
             put("generationConfig", buildJsonObject {
                 put("responseMimeType", "application/json")
-                put("responseSchema", responseSchema)
+                if (useSchema) {
+                    put("responseSchema", responseSchema)
+                }
             })
         }
 
@@ -188,24 +251,17 @@ class GeminiProvider(
                 statusCode = response.code
                 rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    return when (statusCode) {
-                        400, 401, 403 -> AIResult.Error(
-                            "AUTH_$statusCode",
-                            "API Key সঠিক নয় বা অনুমতি নেই। 'সব মেনু → API'-এ গিয়ে কী যাচাই করুন।"
-                        )
-                        429 -> AIResult.Error(
-                            "QUOTA_429",
-                            "ফ্রি-টিয়ার কোটা (RPM/RPD) শেষ হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন অথবা অন্য মডেল বাছুন।"
-                        )
-                        404 -> AIResult.Error(
-                            "MODEL_404",
-                            "নির্বাচিত মডেল '$model' পাওয়া যায়নি। 'সব মেনু → API' থেকে gemini-2.5-flash নির্বাচন করুন।"
-                        )
-                        else -> AIResult.Error(
-                            "HTTP_$statusCode",
-                            "সার্ভার ত্রুটি ($statusCode)। কিছুক্ষণ পর আবার চেষ্টা করুন।"
-                        )
+                    val googleMsg = extractGoogleErrorMessage(rawBody)
+                    if (statusCode == 400 && useSchema && googleMsg.lowercase().contains("schema")) {
+                        return AIResult.Error("SCHEMA_400", googleMsg)
                     }
+                    val code = when (statusCode) {
+                        401, 403 -> "AUTH_$statusCode"
+                        429 -> "QUOTA_429"
+                        404 -> "MODEL_404"
+                        else -> "HTTP_$statusCode"
+                    }
+                    return AIResult.Error(code, formatApiErrorBengali(statusCode, model, googleMsg))
                 }
             }
         } catch (_: IOException) {
@@ -222,12 +278,16 @@ class GeminiProvider(
 
         val text = try {
             val parsed = json.parseToJsonElement(rawBody).jsonObject
-            parsed["candidates"]?.jsonArray
+            val parts = parsed["candidates"]?.jsonArray
                 ?.firstOrNull()?.jsonObject
                 ?.get("content")?.jsonObject
                 ?.get("parts")?.jsonArray
-                ?.firstOrNull()?.jsonObject
-                ?.get("text")?.jsonPrimitive?.content
+                .orEmpty()
+            parts.mapNotNull { partEl ->
+                val obj = partEl.jsonObject
+                val isThought = obj["thought"]?.jsonPrimitive?.booleanOrNull == true
+                if (isThought) null else obj["text"]?.jsonPrimitive?.contentOrNull
+            }.joinToString("").takeIf { it.isNotBlank() }
         } catch (_: Exception) {
             null
         } ?: return AIResult.Error("EMPTY", "Gemini থেকে খালি উত্তর এসেছে।")
