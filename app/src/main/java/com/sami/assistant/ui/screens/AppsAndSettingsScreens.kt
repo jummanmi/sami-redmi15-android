@@ -452,6 +452,11 @@ fun AssistantSettingsScreen(vm: SamiViewModel) {
                             fontSize = 12.sp
                         )
                     }
+                    Text(
+                        text = "টিপস: পুরোনো ভার্সন থেকে আপডেটে 'package conflicts' দেখালে শুধু একবার আগের অ্যাপটি Uninstall করে নতুনটি দিন—পরের সব আপডেট সরাসরি কাজ করবে।",
+                        color = SamiColors.TextMuted,
+                        fontSize = 11.sp
+                    )
                 }
                 upd.releasePageUrl?.let { relUrl ->
                     OutlinedButton(onClick = {

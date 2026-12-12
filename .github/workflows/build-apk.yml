@@ -21,11 +21,19 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Restore consistent debug signing keystore
+      - name: Restore consistent SAMI signing keystore
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: sami-debug-keystore-v1
+          path: .sami-signing/debug.keystore
+          key: sami-signing-keystore-v2
+
+      - name: Ensure SAMI signing keystore exists
+        run: |
+          mkdir -p .sami-signing
+          if [ ! -f .sami-signing/debug.keystore ]; then
+            keytool -genkeypair -v -keystore .sami-signing/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=SAMI Assistant,O=SAMI,C=BD"
+          fi
+          keytool -list -v -keystore .sami-signing/debug.keystore -storepass android | grep -E "Alias name|SHA256" || true
 
       - name: Ensure Android SDK 35 and Licenses
         run: |
