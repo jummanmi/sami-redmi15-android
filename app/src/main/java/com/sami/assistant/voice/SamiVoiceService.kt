@@ -52,7 +52,9 @@ class SamiVoiceService : Service() {
             apiKeyProvider = { app.vault.getDecrypted(SecureVault.KEY_GEMINI_API) }
         ).apply {
             speechRate = app.vault.getString(SecureVault.KEY_TTS_SPEECH_RATE, "1.0").toFloatOrNull() ?: 1.0f
-            voiceProfile = app.vault.getString(SecureVault.KEY_VOICE_PROFILE, "Kore").ifBlank { "Kore" }
+            val savedProf = app.vault.getString(SecureVault.KEY_VOICE_PROFILE, "Kore").ifBlank { "Kore" }
+            voiceProfile = if (savedProf in VoiceOutputManager.FEMALE_PROFILES) savedProf else "Kore"
+            preferredPhoneVoiceName = app.vault.getString(SecureVault.KEY_PHONE_TTS_VOICE, "")
         }
 
         val actionRegistry = ActionRegistry(

@@ -105,7 +105,7 @@ class MainActivity : ComponentActivity() {
                 pendingApproval?.let { req ->
                     ApprovalDialog(
                         request = req,
-                        onApprove = { vm.approvePendingAction() },
+                        onApprove = { draft -> vm.approvePendingAction(draft) },
                         onDismiss = { vm.dismissPendingAction() }
                     )
                 }

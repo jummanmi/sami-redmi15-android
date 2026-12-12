@@ -21,11 +21,13 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.sami.assistant.MainActivity
 import com.sami.assistant.ai.PlannedStep
+import com.sami.assistant.core.BengaliDateTime
 import com.sami.assistant.core.SecureVault
 import com.sami.assistant.data.NoteEntity
 import com.sami.assistant.data.SamiDatabase
 import com.sami.assistant.data.TaskEntity
 import com.sami.assistant.workers.ReminderWorker
+import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
 
 sealed class ActionResult {
@@ -50,6 +52,8 @@ class ActionRegistry(
             "ui_back" -> globalNavAction { it.goBack() } toMessage "পিছনের স্ক্রিনে ফিরে আসা হয়েছে"
             "ui_recents" -> globalNavAction { it.openRecents() } toMessage "রিসেন্ট অ্যাপগুলো খোলা হয়েছে"
             "open_notifications" -> globalNavAction { it.openNotifications() } toMessage "নোটিফিকেশন প্যানেল খোলা হয়েছে"
+            "read_notifications" -> readNotifications()
+            "clear_notifications" -> clearNotifications()
             "open_quick_settings" -> globalNavAction { it.openQuickSettings() } toMessage "কুইক সেটিংস খোলা হয়েছে"
             "ui_swipe" -> performSwipe(step.params["direction"] ?: "up")
             "open_url" -> openUrl(step.params["url"].orEmpty())
@@ -65,15 +69,34 @@ class ActionRegistry(
             "ui_input" -> inputText(step.params["text"].orEmpty())
             "read_screen" -> readScreen()
             "system_control" -> executeSystemControl(step.params)
-            "prepare_message" -> socialManager.launchPreparedMessage(
-                platform = step.params["platform"].orEmpty(),
-                recipient = step.params["recipient"].orEmpty(),
-                message = step.params["message"].orEmpty()
-            )
-            "prepare_social_post" -> socialManager.launchPreparedPost(
-                platform = step.params["platform"].orEmpty(),
-                content = step.params["content"].orEmpty()
-            )
+            "prepare_message" -> {
+                val resolvedPlatform = listOf("platform", "appName")
+                    .firstNotNullOfOrNull { step.params[it]?.trim()?.takeIf { v -> v.isNotBlank() } }
+                    ?: "whatsapp"
+                val resolvedRecipient = listOf("recipient", "query", "label")
+                    .firstNotNullOfOrNull { step.params[it]?.trim()?.takeIf { v -> v.isNotBlank() } }
+                    .orEmpty()
+                val resolvedMsg = listOf("message", "text", "content", "query")
+                    .firstNotNullOfOrNull { step.params[it]?.trim()?.takeIf { v -> v.isNotBlank() } }
+                    .orEmpty()
+                socialManager.launchPreparedMessage(
+                    platform = resolvedPlatform,
+                    recipient = resolvedRecipient,
+                    message = resolvedMsg
+                )
+            }
+            "prepare_social_post" -> {
+                val resolvedPlatform = listOf("platform", "appName")
+                    .firstNotNullOfOrNull { step.params[it]?.trim()?.takeIf { v -> v.isNotBlank() } }
+                    ?: "facebook"
+                val resolvedContent = listOf("content", "text", "message", "query", "title")
+                    .firstNotNullOfOrNull { step.params[it]?.trim()?.takeIf { v -> v.isNotBlank() } }
+                    .orEmpty()
+                socialManager.launchPreparedPost(
+                    platform = resolvedPlatform,
+                    content = resolvedContent
+                )
+            }
             else -> ActionResult.Failed("অসমর্থিত টুল: ${step.tool}")
         }
     }
@@ -394,39 +417,136 @@ class ActionRegistry(
         return ActionResult.Verified("নোট সংরক্ষিত হয়েছে")
     }
 
-    private fun setAlarm(params: Map<String, String>): ActionResult {
-        val hour = params["hour"]?.toIntOrNull() ?: return ActionResult.Failed("ঘণ্টা সঠিক নয়।")
-        val minute = params["minute"]?.toIntOrNull() ?: 0
-        val label = params["label"] ?: "সামি অ্যালার্ম"
+    private suspend fun readNotifications(): ActionResult {
+        if (SamiNotificationListener.isConnected.value) {
+            val items = SamiNotificationListener.readLatestNotifications()
+            if (items.isEmpty()) {
+                return ActionResult.Verified("স্যার, এই মুহূর্তে কোনো নতুন বা অপঠিত নোটিফিকেশন নেই।")
+            }
+            val lines = items.take(6).mapIndexed { idx, item ->
+                val detail = listOf(item.title, item.text)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" — ")
+                    .take(120)
+                "${BengaliDateTime.toBengaliDigits(idx + 1)}) ${item.appLabel}: $detail"
+            }
+            val summary = "স্যার, আপনার ${BengaliDateTime.toBengaliDigits(items.size)}টি নোটিফিকেশন এসেছে:\n${lines.joinToString("\n")}"
+            return ActionResult.Verified(summary)
+        }
+
+        val service = SamiAccessibilityService.instance
+        if (service != null) {
+            service.openNotifications()
+            delay(750L)
+            val screenText = service.captureVisibleText()
+            delay(150L)
+            service.goBack()
+            if (screenText.isNotBlank()) {
+                return ActionResult.Verified(
+                    "নোটিফিকেশন প্যানেল থেকে পড়ে শোনাচ্ছি, স্যার: ${screenText.take(360)}\n(আরও পরিষ্কারভাবে ব্যাকগ্রাউন্ডে পড়তে অনুমতি মেনু থেকে Notification Access চালু করে নিন।)"
+                )
+            }
+        }
+
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+        return ActionResult.Failed(
+            "নোটিফিকেশন পড়ে শোনাতে SAMI-কে Notification Access অনুমতি দিন—সেটিংস খুলে দিয়েছি, তালিকা থেকে SAMI চালু করুন, স্যার।"
+        )
+    }
+
+    private suspend fun clearNotifications(): ActionResult {
+        if (SamiNotificationListener.isConnected.value && SamiNotificationListener.clearAllNotifications()) {
+            return ActionResult.Verified("সব নোটিফিকেশন পরিষ্কার করা হয়েছে, স্যার।")
+        }
+        val service = SamiAccessibilityService.instance
+        if (service != null) {
+            service.openNotifications()
+            delay(650L)
+            val cleared = service.clickAnyMatchingButton(
+                listOf("Clear all", "Clear", "Dismiss all", "সব মুছুন", "পরিষ্কার করুন", "মুছে ফেলুন")
+            )
+            delay(250L)
+            service.goBack()
+            return if (cleared) {
+                ActionResult.Verified("সব নোটিফিকেশন পরিষ্কার করা হয়েছে, স্যার।")
+            } else {
+                ActionResult.Failed("নোটিফিকেশন ক্লিয়ার বাটনটি খুঁজে পাওয়া যায়নি—Notification Access চালু করলে সরাসরি পরিষ্কার করতে পারব।")
+            }
+        }
+        return ActionResult.Failed("নোটিফিকেশন মুছতে Notification Access বা Accessibility অনুমতি চালু করুন, স্যার।")
+    }
+
+    private suspend fun setAlarm(params: Map<String, String>): ActionResult {
+        val hour = (params["hour"]?.toIntOrNull() ?: return ActionResult.Failed("অ্যালার্মের ঘণ্টা সঠিক নয়।")).coerceIn(0, 23)
+        val minute = (params["minute"]?.toIntOrNull() ?: 0).coerceIn(0, 59)
+        val label = params["label"]?.ifBlank { "সামি অ্যালার্ম" } ?: "সামি অ্যালার্ম"
         val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
-            putExtra(AlarmClock.EXTRA_HOUR, hour.coerceIn(0, 23))
-            putExtra(AlarmClock.EXTRA_MINUTES, minute.coerceIn(0, 59))
+            putExtra(AlarmClock.EXTRA_HOUR, hour)
+            putExtra(AlarmClock.EXTRA_MINUTES, minute)
             putExtra(AlarmClock.EXTRA_MESSAGE, label)
-            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         return try {
             context.startActivity(intent)
-            ActionResult.Verified("অ্যালার্ম অ্যাপে সময় সেট করা হয়েছে")
+            delay(750L)
+            val service = SamiAccessibilityService.instance
+            if (service != null && service.activePackageName().lowercase().let { it.contains("clock") || it.contains("deskclock") }) {
+                service.clickAnyMatchingButton(
+                    listOf("Save", "Done", "OK", "Confirm", "Set", "সংরক্ষণ", "সম্পন্ন", "ঠিক আছে")
+                )
+                delay(300L)
+                if (service.activePackageName().lowercase().let { it.contains("clock") || it.contains("deskclock") }) {
+                    service.goBack()
+                }
+            }
+            val period = when {
+                hour in 4..11 -> "সকাল"
+                hour in 12..15 -> "দুপুর"
+                hour in 16..17 -> "বিকাল"
+                hour in 18..19 -> "সন্ধ্যা"
+                else -> "রাত"
+            }
+            val hour12 = when {
+                hour == 0 -> 12
+                hour > 12 -> hour - 12
+                else -> hour
+            }
+            val timeBn = "$period ${BengaliDateTime.toBengaliDigits(hour12)}:${BengaliDateTime.toBengaliDigits(minute.toString().padStart(2, '0'))}"
+            ActionResult.Verified("${timeBn}-এ অ্যালার্ম সেট করা সম্পন্ন হয়েছে, স্যার।")
         } catch (_: Exception) {
-            ActionResult.Failed("ডিফল্ট ঘড়ি অ্যাপ পাওয়া যায়নি।")
+            ActionResult.Failed("ডিফল্ট ঘড়ি অ্যাপ পাওয়া যায়নি বা অ্যালার্ম সেট করা যায়নি।")
         }
     }
 
-    private fun setTimer(params: Map<String, String>): ActionResult {
-        val seconds = params["seconds"]?.toIntOrNull() ?: 300
-        val label = params["label"] ?: "সামি টাইমার"
+    private suspend fun setTimer(params: Map<String, String>): ActionResult {
+        val seconds = (params["seconds"]?.toIntOrNull() ?: 300).coerceAtLeast(1)
+        val label = params["label"]?.ifBlank { "সামি টাইমার" } ?: "সামি টাইমার"
         val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
-            putExtra(AlarmClock.EXTRA_LENGTH, seconds.coerceAtLeast(1))
+            putExtra(AlarmClock.EXTRA_LENGTH, seconds)
             putExtra(AlarmClock.EXTRA_MESSAGE, label)
-            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         return try {
             context.startActivity(intent)
-            ActionResult.Verified("টাইমার সেট করা হয়েছে")
+            delay(700L)
+            val service = SamiAccessibilityService.instance
+            if (service != null && service.activePackageName().lowercase().let { it.contains("clock") || it.contains("deskclock") }) {
+                service.clickAnyMatchingButton(listOf("Start", "OK", "Done", "শুরু", "ঠিক আছে"))
+                delay(250L)
+                if (service.activePackageName().lowercase().let { it.contains("clock") || it.contains("deskclock") }) {
+                    service.goBack()
+                }
+            }
+            val mins = (seconds / 60).coerceAtLeast(1)
+            ActionResult.Verified("${BengaliDateTime.toBengaliDigits(mins)} মিনিটের টাইমার চালু করা হয়েছে, স্যার।")
         } catch (_: Exception) {
-            ActionResult.Failed("ঘড়ি অ্যাপ পাওয়া যায়নি।")
+            ActionResult.Failed("ঘড়ি অ্যাপ পাওয়া যায়নি বা টাইমার সেট করা যায়নি।")
         }
     }
 

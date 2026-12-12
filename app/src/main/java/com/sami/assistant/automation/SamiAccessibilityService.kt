@@ -3,6 +3,7 @@ package com.sami.assistant.automation
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -22,6 +23,9 @@ class SamiAccessibilityService : AccessibilityService() {
         if (instance === this) instance = null
         super.onDestroy()
     }
+
+    fun activePackageName(): String =
+        rootInActiveWindow?.packageName?.toString().orEmpty()
 
     fun goHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
 
@@ -68,6 +72,13 @@ class SamiAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
+    fun clickAnyMatchingButton(candidates: List<String>): Boolean {
+        for (label in candidates) {
+            if (clickNodeByText(label)) return true
+        }
+        return false
+    }
+
     fun clickNodeByText(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val matches = root.findAccessibilityNodeInfosByText(text)
@@ -93,12 +104,22 @@ class SamiAccessibilityService : AccessibilityService() {
     private fun clickNearestClickable(start: AccessibilityNodeInfo): Boolean {
         var current: AccessibilityNodeInfo? = start
         while (current != null) {
-            if (current.isClickable) {
-                return current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                return true
             }
             current = current.parent
         }
-        return false
+        return tapNodeCenterGesture(start)
+    }
+
+    private fun tapNodeCenterGesture(node: AccessibilityNodeInfo): Boolean {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        if (rect.isEmpty || rect.centerX() <= 0 || rect.centerY() <= 0) return false
+        val path = Path().apply { moveTo(rect.centerX().toFloat(), rect.centerY().toFloat()) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return dispatchGesture(gesture, null, null)
     }
 
     fun scroll(forward: Boolean): Boolean {
@@ -119,11 +140,25 @@ class SamiAccessibilityService : AccessibilityService() {
 
     fun setTextOnFocusedInput(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: findFirstEditableNode(root)?.also {
+                it.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            }
+            ?: return false
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        return focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    private fun findFirstEditableNode(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isEditable && node.isEnabled) return node
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val hit = findFirstEditableNode(child)
+            if (hit != null) return hit
+        }
+        return null
     }
 
     fun captureVisibleText(): String {
@@ -148,4 +183,3 @@ class SamiAccessibilityService : AccessibilityService() {
             private set
     }
 }
-

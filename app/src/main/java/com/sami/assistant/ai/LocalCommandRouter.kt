@@ -207,11 +207,29 @@ object LocalCommandRouter {
             )
         }
 
-        if (effLower.contains("নোটিফিকেশন দেখাও") || effLower.contains("নটিফিকেশন খোল") || effLower == "notifications") {
+        if (effLower.contains("নোটিফিকেশন মুছ") || effLower.contains("নোটিফিকেশন ক্লিয়ার") || effLower.contains("নটিফিকেশন মুছ") || effLower.contains("clear notification")) {
+            return LocalMatch.Plan(
+                AgentBrainOutput(
+                    replyBengali = "সব নোটিফিকেশন পরিষ্কার করছি, স্যার।",
+                    steps = listOf(PlannedStep(tool = "clear_notifications", description = "সব নোটিফিকেশন মুছে ফেলা"))
+                )
+            )
+        }
+
+        if (effLower.contains("নোটিফিকেশন প্যানেল") || effLower.contains("নটিফিকেশন প্যানেল")) {
             return LocalMatch.Plan(
                 AgentBrainOutput(
                     replyBengali = "নোটিফিকেশন প্যানেল খুলছি, স্যার।",
                     steps = listOf(PlannedStep(tool = "open_notifications", description = "নোটিফিকেশন প্যানেল খোলা"))
+                )
+            )
+        }
+
+        if (effLower.contains("নোটিফিকেশন") || effLower.contains("নটিফিকেশন") || effLower.contains("notification")) {
+            return LocalMatch.Plan(
+                AgentBrainOutput(
+                    replyBengali = "আপনার নতুন নোটিফিকেশনগুলো দেখে পড়ে শোনাচ্ছি, স্যার।",
+                    steps = listOf(PlannedStep(tool = "read_notifications", description = "নোটিফিকেশন পড়া ও শোনানো"))
                 )
             )
         }
@@ -437,26 +455,34 @@ object LocalCommandRouter {
             )
         }
 
-        val alarmMatch = Regex("""([০-৯\d]{1,2})(?::([০-৯\d]{1,2}))?\s*(?:টা|টায়|টায়|am|pm|এ)?\s*(?:অ্যালার্ম|এলার্ম|alarm)""", RegexOption.IGNORE_CASE).find(effective)
-        if (alarmMatch != null) {
-            val rawHour = toAsciiDigits(alarmMatch.groupValues[1]).toIntOrNull() ?: 7
-            val rawMin = toAsciiDigits(alarmMatch.groupValues[2].ifBlank { "0" }).toIntOrNull() ?: 0
-            val hour = when {
-                (effLower.contains("রাত") || effLower.contains("বিকাল") || effLower.contains("সন্ধ্যা") || effLower.contains("pm")) && rawHour in 1..11 -> rawHour + 12
-                else -> rawHour.coerceIn(0, 23)
-            }
-            return LocalMatch.Plan(
-                AgentBrainOutput(
-                    replyBengali = "অ্যালার্ম সেট করছি, স্যার।",
-                    steps = listOf(
-                        PlannedStep(
-                            tool = "set_alarm",
-                            params = mapOf("hour" to hour.toString(), "minute" to rawMin.coerceIn(0, 59).toString(), "label" to "সামি অ্যালার্ম"),
-                            description = "অ্যালার্ম সেট"
+        if (effLower.contains("অ্যালার্ম") || effLower.contains("এলার্ম") || effLower.contains("alarm")) {
+            val timeMatch = Regex(
+                """([০-৯\d]{1,2})(?:\s*(?::|টা|টায়|টায়)\s*([০-৯\d]{1,2}))?(?:\s*(?:মিনিট|টা|টায়|টায়|am|pm|এ|এতে))?""",
+                RegexOption.IGNORE_CASE
+            ).find(effective)
+            if (timeMatch != null) {
+                val rawHour = toAsciiDigits(timeMatch.groupValues[1]).toIntOrNull()
+                if (rawHour != null && rawHour in 0..23) {
+                    val rawMin = toAsciiDigits(timeMatch.groupValues[2].ifBlank { "0" }).toIntOrNull()?.coerceIn(0, 59) ?: 0
+                    val hour = when {
+                        (effLower.contains("রাত") || effLower.contains("বিকাল") || effLower.contains("বিকেল") || effLower.contains("সন্ধ্যা") || effLower.contains("দুপুর") || effLower.contains("pm")) && rawHour in 1..11 -> rawHour + 12
+                        (effLower.contains("ভোর") || effLower.contains("সকাল") || effLower.contains("am")) && rawHour == 12 -> 0
+                        else -> rawHour.coerceIn(0, 23)
+                    }
+                    return LocalMatch.Plan(
+                        AgentBrainOutput(
+                            replyBengali = "অ্যালার্মটি স্বয়ংক্রিয়ভাবে সেট করছি, স্যার।",
+                            steps = listOf(
+                                PlannedStep(
+                                    tool = "set_alarm",
+                                    params = mapOf("hour" to hour.toString(), "minute" to rawMin.toString(), "label" to "সামি অ্যালার্ম"),
+                                    description = "অ্যালার্ম সেট ($hour:$rawMin)"
+                                )
+                            )
                         )
                     )
-                )
-            )
+                }
+            }
         }
 
         val reminderMatch = Regex("""^(?:রিমাইন্ডার দাও|রিমাইন্ডার সেট করো|মনে করিয়ে দিও|টাস্ক যোগ করো|কাজ যোগ করো|remind me(?: to)?)\s+(.+)$""", RegexOption.IGNORE_CASE).find(effective)

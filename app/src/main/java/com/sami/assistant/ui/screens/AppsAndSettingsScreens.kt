@@ -211,6 +211,7 @@ fun PrivacyAndPermissionsScreen(vm: SamiViewModel) {
         Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     }
     val canAccessibility = remember(refreshTick) { SamiAccessibilityService.instance != null }
+    val canNotificationRead by SamiNotificationListener.isConnected.collectAsState()
     val canWriteSettings = remember(refreshTick) { Settings.System.canWrite(context) }
     val canDnd = remember(refreshTick) {
         context.getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
@@ -248,7 +249,7 @@ fun PrivacyAndPermissionsScreen(vm: SamiViewModel) {
         )
 
         PermissionActionCard(
-            title = "২. Accessibility Service (স্ক্রিন লক, ব্যাক, ট্যাপ, স্ক্রিনশট)",
+            title = "২. Accessibility Service (স্ক্রিন লক, ব্যাক, ট্যাপ, স্ক্রিনশট, অ্যালার্ম)",
             status = if (canAccessibility) "চালু আছে ✓" else "বন্ধ আছে",
             isGranted = canAccessibility,
             buttonLabel = "Accessibility সেটিংস খুলুন",
@@ -258,7 +259,17 @@ fun PrivacyAndPermissionsScreen(vm: SamiViewModel) {
         )
 
         PermissionActionCard(
-            title = "৩. সিস্টেম সেটিংস পরিবর্তন (স্ক্রিনের আলো / ব্রাইটনেস)",
+            title = "৩. Notification Access (নোটিফিকেশন ও মেসেজ পড়ে শোনানো)",
+            status = if (canNotificationRead) "চালু আছে ✓" else "বন্ধ আছে (চালু করলে পপআপ ছাড়াই সব নোটিফিকেশন পড়ে শোনাবে)",
+            isGranted = canNotificationRead,
+            buttonLabel = "Notification Access সেটিংস খুলুন",
+            onClick = {
+                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        )
+
+        PermissionActionCard(
+            title = "৪. সিস্টেম সেটিংস পরিবর্তন (স্ক্রিনের আলো / ব্রাইটনেস)",
             status = if (canWriteSettings) "চালু আছে ✓" else "অনুমতি প্রয়োজন",
             isGranted = canWriteSettings,
             buttonLabel = "Modify System Settings খুলুন",
@@ -271,7 +282,7 @@ fun PrivacyAndPermissionsScreen(vm: SamiViewModel) {
         )
 
         PermissionActionCard(
-            title = "৪. Do Not Disturb নিয়ন্ত্রণ (নীরব মোড)",
+            title = "৫. Do Not Disturb নিয়ন্ত্রণ (নীরব মোড)",
             status = if (canDnd) "চালু আছে ✓" else "অনুমতি প্রয়োজন",
             isGranted = canDnd,
             buttonLabel = "DND অনুমতি খুলুন",
@@ -284,7 +295,7 @@ fun PrivacyAndPermissionsScreen(vm: SamiViewModel) {
         )
 
         PermissionActionCard(
-            title = "৫. Display Over Other Apps (লক-স্ক্রিনে সাড়া)",
+            title = "৬. Display Over Other Apps (লক-স্ক্রিনে সাড়া)",
             status = if (canOverlay) "চালু আছে ✓" else "সুপারিশকৃত",
             isGranted = canOverlay,
             buttonLabel = "Overlay অনুমতি খুলুন",
@@ -297,7 +308,7 @@ fun PrivacyAndPermissionsScreen(vm: SamiViewModel) {
         )
 
         PermissionActionCard(
-            title = "৬. ডিফল্ট ডিজিটাল অ্যাসিস্ট্যান্ট (পাওয়ার বাটন দিয়ে সামি)",
+            title = "৭. ডিফল্ট ডিজিটাল অ্যাসিস্ট্যান্ট (পাওয়ার বাটন দিয়ে সামি)",
             status = "সিস্টেম থেকে সেট করুন",
             isGranted = true,
             buttonLabel = "ডিফল্ট অ্যাসিস্ট্যান্ট সেটিংস",

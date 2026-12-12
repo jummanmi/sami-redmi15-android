@@ -50,18 +50,27 @@ class VoiceOutputManager(
         .build()
     private val json = Json { ignoreUnknownKeys = true }
 
-    private fun pitchForProfile(): Float = when (voiceProfile) {
-        "Puck" -> 1.24f
-        "Charon" -> 0.84f
-        "Fenrir" -> 0.76f
-        else -> 1.38f // Kore (তরুণী · স্পষ্ট উচ্চ পিচ)
+    private val femaleVoiceHints = listOf("female", "woman", "girl", "-bnf", "-bdf", "-inf", "-bna", "-bnc", "-bdc", "tanisha", "nabanita", "kalpana")
+    private val maleVoiceHints = listOf("male", "man", "-ban", "-bnm", "-bdm", "-inm", "-bnd", "pradeep", "bashkar")
+    private val ttsCache = object : LinkedHashMap<String, Pair<ByteArray, Int>>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<ByteArray, Int>>?): Boolean = size > 20
     }
 
-    private fun rateForProfile(): Float = when (voiceProfile) {
-        "Puck" -> (speechRate * 1.10f).coerceIn(0.7f, 1.7f)
-        "Charon" -> (speechRate * 0.92f).coerceIn(0.65f, 1.5f)
-        "Fenrir" -> (speechRate * 0.96f).coerceIn(0.7f, 1.5f)
-        else -> (speechRate * 1.03f).coerceIn(0.7f, 1.6f)
+    private fun normalizeFemaleProfile(raw: String): String =
+        if (raw in FEMALE_PROFILES) raw else "Kore"
+
+    private fun pitchForProfile(): Float = when (normalizeFemaleProfile(voiceProfile)) {
+        "Leda" -> 1.36f
+        "Zephyr" -> 1.34f
+        "Aoede" -> 1.28f
+        else -> 1.38f // Kore (তরুণী · উষ্ণ)
+    }
+
+    private fun rateForProfile(): Float = when (normalizeFemaleProfile(voiceProfile)) {
+        "Leda" -> (speechRate * 1.07f).coerceIn(0.7f, 1.6f)
+        "Zephyr" -> (speechRate * 1.04f).coerceIn(0.7f, 1.6f)
+        "Aoede" -> (speechRate * 0.98f).coerceIn(0.7f, 1.6f)
+        else -> (speechRate * 1.02f).coerceIn(0.7f, 1.6f)
     }
 
     override fun onInit(status: Int) {
@@ -88,63 +97,72 @@ class VoiceOutputManager(
         }
     }
 
+    private fun isFemaleVoiceName(name: String): Boolean {
+        val n = name.lowercase()
+        return femaleVoiceHints.any { n.contains(it) }
+    }
+
+    private fun isMaleVoiceName(name: String): Boolean {
+        val n = name.lowercase()
+        return maleVoiceHints.any { n.contains(it) } && !isFemaleVoiceName(name)
+    }
+
     fun getAvailableBengaliVoiceNames(): List<String> {
         if (!ready) return emptyList()
-        val femaleHints = listOf("female", "woman", "girl", "-bnf", "-bdf", "-inf", "-bna", "-bdc", "tanisha", "nabanita", "kalpana")
-        return tts.voices
-            ?.filter { it.locale.language == "bn" }
-            ?.sortedWith(
-                compareByDescending<android.speech.tts.Voice> { v ->
-                    val n = v.name.lowercase()
-                    femaleHints.any { n.contains(it) }
-                }.thenBy { it.name }
+        val allBn = tts.voices?.filter { it.locale.language == "bn" }.orEmpty()
+        val onlyFemale = allBn.filter { isFemaleVoiceName(it.name) }
+        val pool = if (onlyFemale.isNotEmpty()) {
+            onlyFemale
+        } else {
+            allBn.filterNot { isMaleVoiceName(it.name) }
+        }
+        return pool
+            .sortedWith(
+                compareByDescending<android.speech.tts.Voice> { isFemaleVoiceName(it.name) }
+                    .thenBy { it.name.lowercase().endsWith("-network") }
+                    .thenBy { it.name.lowercase().endsWith("-language") }
+                    .thenBy { it.name }
             )
-            ?.map { it.name }
-            ?.distinct()
-            .orEmpty()
+            .map { it.name }
+            .distinct()
     }
 
     fun applyVoiceSelection() {
         if (!ready) return
-        val preferMale = voiceProfile in setOf("Charon", "Fenrir")
+        voiceProfile = normalizeFemaleProfile(voiceProfile)
         val voices = tts.voices?.filter { it.locale.language == "bn" }.orEmpty()
 
-        // Google TTS Bangla voice codes:
-        // -bnf / -bdf / -inf / -bna / -bdc are female voices; -ban / -bnm / -bdm / -inm / -bnd / -bnc are male/neutral
-        val femaleHints = listOf("female", "woman", "girl", "-bnf", "-bdf", "-inf", "-bna", "-bdc", "tanisha", "nabanita", "kalpana")
-        val maleHints = listOf("male", "man", "-ban", "-bnm", "-bdm", "-inm", "-bnd", "-bnc", "pradeep", "bashkar")
+        // Strictly reject any legacy male selection
+        val safePref = preferredPhoneVoiceName.takeIf { it.isNotBlank() && !isMaleVoiceName(it) }
+        if (preferredPhoneVoiceName.isNotBlank() && safePref == null) {
+            preferredPhoneVoiceName = ""
+        }
 
-        val manualChoice = preferredPhoneVoiceName.takeIf { it.isNotBlank() }?.let { pref ->
+        val manualChoice = safePref?.let { pref ->
             voices.firstOrNull { it.name == pref }
         }
 
-        val chosen = manualChoice ?: if (preferMale) {
-            voices.firstOrNull { v ->
-                val n = v.name.lowercase()
-                maleHints.any { n.contains(it) } && !n.contains("female")
-            } ?: voices.lastOrNull()
-        } else {
-            voices.firstOrNull { v ->
-                val n = v.name.lowercase()
-                femaleHints.any { n.contains(it) }
-            } ?: voices.firstOrNull { v ->
-                val n = v.name.lowercase()
-                maleHints.none { n.contains(it) }
-            } ?: voices.firstOrNull()
-        }
+        val chosen = manualChoice ?: voices.firstOrNull { v ->
+            isFemaleVoiceName(v.name) && !v.name.lowercase().endsWith("-network")
+        } ?: voices.firstOrNull { v ->
+            isFemaleVoiceName(v.name)
+        } ?: voices.firstOrNull { v ->
+            !isMaleVoiceName(v.name) && !v.name.lowercase().endsWith("-language")
+        } ?: voices.firstOrNull { v ->
+            !isMaleVoiceName(v.name)
+        } ?: voices.firstOrNull()
 
         if (chosen != null) {
             runCatching { tts.voice = chosen }
-            val chosenLower = chosen.name.lowercase()
-            val genderNote = when {
-                manualChoice != null -> "নির্বাচিত"
-                preferMale -> "পুরুষ"
-                femaleHints.any { chosenLower.contains(it) } -> "নারী ✓"
-                else -> "তরুণী পিচ (ফোনে নারী ভয়েস না থাকলে ইনস্টল করুন)"
+            val note = when {
+                manualChoice != null && isFemaleVoiceName(chosen.name) -> "নির্বাচিত · নারী ✓"
+                manualChoice != null -> "নির্বাচিত · নারী পিচ"
+                isFemaleVoiceName(chosen.name) -> "নারী ✓"
+                else -> "তরুণী পিচ (Google TTS-এ নারী বাংলা ভয়েস ইনস্টল করুন)"
             }
-            activeEngineSummary = "অফলাইন ভয়েস: ${chosen.name} ($genderNote)"
+            activeEngineSummary = "অফলাইন নারী ভয়েস: ${chosen.name} ($note)"
         } else {
-            activeEngineSummary = "অফলাইন ভয়েস ($voiceProfile)"
+            activeEngineSummary = "অফলাইন নারী ভয়েস ($voiceProfile)"
         }
         runCatching {
             tts.setPitch(pitchForProfile())
@@ -225,27 +243,36 @@ class VoiceOutputManager(
         val errorReason: String? = null
     )
 
-    private fun fetchGeminiTtsAudio(apiKey: String, rawText: String, profile: String): TtsAudioResult {
+    private fun fetchGeminiTtsAudio(apiKey: String, rawText: String, rawProfile: String): TtsAudioResult {
+        val profile = normalizeFemaleProfile(rawProfile)
         val cleanText = rawText.replace(Regex("[✓✕•]"), " ").trim().take(420)
         if (cleanText.isBlank()) return TtsAudioResult(null, errorReason = "খালি লেখা")
 
+        val cacheKey = "$profile|$cleanText"
+        val cachedHit = synchronized(ttsCache) { ttsCache[cacheKey] }
+        if (cachedHit != null && cachedHit.first.isNotEmpty()) {
+            return TtsAudioResult(cachedHit.first, cachedHit.second, null)
+        }
+
         val styleHint = when (profile) {
-            "Puck" -> "Lively, cheerful young Bangladeshi woman speaking naturally in Bengali"
-            "Charon" -> "Calm, deep Bangladeshi male assistant speaking clearly in Bengali"
-            "Fenrir" -> "Confident, firm Bangladeshi male assistant speaking crisply in Bengali"
+            "Leda" -> "Youthful, energetic young Bangladeshi woman speaking cheerfully in natural Bengali"
+            "Zephyr" -> "Bright, crystal-clear young Bangladeshi woman speaking warmly in Bengali"
+            "Aoede" -> "Breezy, gentle, relaxed young Bangladeshi woman speaking naturally in Bengali"
             else -> "Warm, sweet young Bangladeshi woman speaking expressively in natural Bengali"
         }
 
-        val bodyJson = buildJsonObject {
+        fun buildTtsBody(includeSpeechMetadata: Boolean) = buildJsonObject {
             put("contents", buildJsonArray {
                 add(buildJsonObject {
                     put("role", "user")
                     put("parts", buildJsonArray {
                         add(buildJsonObject {
                             put("text", cleanText)
-                            put("speechMetadata", buildJsonObject {
-                                put("style", styleHint)
-                            })
+                            if (includeSpeechMetadata) {
+                                put("speechMetadata", buildJsonObject {
+                                    put("style", styleHint)
+                                })
+                            }
                         })
                     })
                 })
@@ -260,16 +287,25 @@ class VoiceOutputManager(
                     })
                 })
             })
-        }
+        }.toString()
 
-        val ttsModels = listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")
+        val bodyWithStyle = buildTtsBody(includeSpeechMetadata = true)
+        val bodyPlain = buildTtsBody(includeSpeechMetadata = false)
+
+        val ttsModels = listOf(
+            "gemini-3.8-flash-lite-tts" to true,
+            "gemini-3.8-flash-tts" to true,
+            "gemini-3.1-flash-tts-preview" to false,
+            "gemini-2.5-flash-preview-tts" to false
+        )
         var lastErr = "AI ভয়েস অনুপলব্ধ"
 
-        for (ttsModel in ttsModels) {
+        for ((ttsModel, supportsMetadata) in ttsModels) {
+            val payload = if (supportsMetadata) bodyWithStyle else bodyPlain
             val request = Request.Builder()
                 .url("https://generativelanguage.googleapis.com/v1beta/models/$ttsModel:generateContent")
                 .addHeader("x-goog-api-key", apiKey)
-                .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+                .post(payload.toRequestBody("application/json".toMediaType()))
                 .build()
 
             var abortAuth = false
@@ -296,6 +332,9 @@ class VoiceOutputManager(
                     if (!b64.isNullOrBlank()) {
                         val decoded = Base64.decode(b64, Base64.DEFAULT)
                         val (pcm, rate) = extractPcmAndSampleRate(decoded)
+                        if (pcm.isNotEmpty() && pcm.size <= 1_200_000) {
+                            synchronized(ttsCache) { ttsCache[cacheKey] = pcm to rate }
+                        }
                         TtsAudioResult(pcm, rate, null)
                     } else {
                         null
@@ -419,5 +458,9 @@ class VoiceOutputManager(
         stopPlaybackOnly()
         scope.cancel()
         runCatching { tts.shutdown() }
+    }
+
+    companion object {
+        val FEMALE_PROFILES = setOf("Kore", "Leda", "Zephyr", "Aoede")
     }
 }

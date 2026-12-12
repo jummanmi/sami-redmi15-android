@@ -248,9 +248,9 @@ fun HomeScreen(
                     Spacer(Modifier.height(10.dp))
 
                     val voiceShortName = when (voiceProfile) {
-                        "Puck" -> "Puck (প্রাণবন্ত)"
-                        "Charon" -> "Charon (গম্ভীর)"
-                        "Fenrir" -> "Fenrir (দৃঢ়)"
+                        "Leda" -> "Leda (প্রাণবন্ত)"
+                        "Zephyr" -> "Zephyr (স্পষ্ট)"
+                        "Aoede" -> "Aoede (কোমল)"
                         else -> "Kore (তরুণী)"
                     }
                     val personaLabel = when (persona) {

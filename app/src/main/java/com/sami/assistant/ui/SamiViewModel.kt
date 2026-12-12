@@ -79,9 +79,9 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
     private val _proactiveCareEnabled = MutableStateFlow(vault.getBoolean(SecureVault.KEY_PROACTIVE_CARE, true))
     val proactiveCareEnabled = _proactiveCareEnabled.asStateFlow()
 
-    private val _voiceProfile = MutableStateFlow(
-        vault.getString(SecureVault.KEY_VOICE_PROFILE, "Kore").ifBlank { "Kore" }
-    )
+    private val rawVoiceProfile = vault.getString(SecureVault.KEY_VOICE_PROFILE, "Kore").ifBlank { "Kore" }
+    private val initialVoiceProfile = if (rawVoiceProfile in VoiceOutputManager.FEMALE_PROFILES) rawVoiceProfile else "Kore"
+    private val _voiceProfile = MutableStateFlow(initialVoiceProfile)
     val voiceProfile = _voiceProfile.asStateFlow()
 
     private val _persona = MutableStateFlow(
@@ -238,6 +238,9 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         EmergencyStopController.registerListener(emergencyListener)
         if (savedModelRaw !in GeminiProvider.AVAILABLE_MODELS) {
             vault.putString(SecureVault.KEY_GEMINI_MODEL, GeminiProvider.DEFAULT_MODEL)
+        }
+        if (rawVoiceProfile !in VoiceOutputManager.FEMALE_PROFILES) {
+            vault.putString(SecureVault.KEY_VOICE_PROFILE, "Kore")
         }
         checkSyncAndUpdatesNow()
     }
@@ -445,16 +448,17 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setVoiceProfile(profile: String, preview: Boolean = true) {
-        _voiceProfile.value = profile
-        voiceOutput.voiceProfile = profile
+        val femaleProfile = if (profile in VoiceOutputManager.FEMALE_PROFILES) profile else "Kore"
+        _voiceProfile.value = femaleProfile
+        voiceOutput.voiceProfile = femaleProfile
         voiceOutput.applyVoiceSelection()
         _activeVoiceEngine.value = voiceOutput.activeEngineSummary
-        vault.putString(SecureVault.KEY_VOICE_PROFILE, profile)
+        vault.putString(SecureVault.KEY_VOICE_PROFILE, femaleProfile)
         if (preview && _ttsEnabled.value) {
-            val sample = when (profile) {
-                "Puck" -> "হ্যালো স্যার! আমি সামি—প্রাণবন্ত তরুণী কণ্ঠে কথা বলছি।"
-                "Charon" -> "নমস্কার ও সালাম স্যার, আমি সামি। গম্ভীর ও শান্ত কণ্ঠে প্রস্তুত আছি।"
-                "Fenrir" -> "জি স্যার, আমি সামি। স্পষ্ট ও দৃঢ় কণ্ঠে নির্দেশের অপেক্ষায় আছি।"
+            val sample = when (femaleProfile) {
+                "Leda" -> "হ্যালো স্যার! আমি সামি—প্রাণবন্ত কিশোরী কণ্ঠে আপনার সাথে কথা বলছি।"
+                "Zephyr" -> "আসসালামু আলাইকুম স্যার, আমি সামি। স্পষ্ট ও উজ্জ্বল তরুণী কণ্ঠে প্রস্তুত আছি।"
+                "Aoede" -> "জি স্যার, আমি সামি। কোমল ও স্বাভাবিক তরুণী কণ্ঠে নির্দেশের অপেক্ষায় আছি।"
                 else -> "আসসালামু আলাইকুম স্যার, আমি সামি। স্বাভাবিক ও উষ্ণ তরুণী কণ্ঠে কথা বলছি।"
             }
             replaySpeech(sample)
@@ -609,11 +613,11 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
             "  {\"category\":\"${it.category}\",\"key\":\"${it.memoryKey}\",\"value\":\"${it.memoryValue}\"}"
         }
 
-    fun approvePendingAction() {
+    fun approvePendingAction(editedDraft: String = "") {
         val req = _pendingApproval.value ?: return
         _pendingApproval.value = null
         viewModelScope.launch {
-            val res = req.onConfirm()
+            val res = req.onConfirm(editedDraft)
             val msg = when (res) {
                 is ActionResult.Verified -> res.messageBengali
                 is ActionResult.Failed -> res.reasonBengali

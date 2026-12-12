@@ -8,11 +8,14 @@ import com.sami.assistant.data.AgentRunEntity
 import com.sami.assistant.data.ConversationDao
 import com.sami.assistant.data.MemoryDao
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 data class PendingApprovalRequest(
     val step: PlannedStep,
     val summaryBengali: String,
-    val onConfirm: suspend () -> ActionResult,
+    val initialDraft: String = "",
+    val hasEditableDraft: Boolean = false,
+    val onConfirm: suspend (String) -> ActionResult,
     val onReject: () -> Unit
 )
 
@@ -75,8 +78,11 @@ class AgentEngine(
         val completedLogs = mutableListOf<String>()
         val failedLogs = mutableListOf<String>()
 
+        val uiTransitionTools = setOf("open_app", "open_url", "ui_tap", "ui_scroll", "ui_swipe", "go_home", "ui_back", "open_notifications")
+        val directResultTools = setOf("read_notifications", "clear_notifications", "read_screen", "set_alarm", "set_timer")
+
         try {
-            for (step in plan.steps) {
+            plan.steps.forEachIndexed { idx, step ->
                 if (EmergencyStopController.halted.value) {
                     agentRunDao.update(
                         AgentRunEntity(runId, objective, completedLogs.joinToString("; "), "CANCELLED")
@@ -85,11 +91,44 @@ class AgentEngine(
                 }
 
                 if (step.requiresApproval || actionRegistry.requiresExplicitApproval(step.tool)) {
+                    val isDraftTool = step.tool == "prepare_message" || step.tool == "prepare_social_post"
+                    val extractedDraft = listOf("message", "content", "text", "query")
+                        .firstNotNullOfOrNull { step.params[it]?.trim()?.takeIf { v -> v.isNotBlank() } }
+                        .orEmpty()
+                    val platform = step.params["platform"]?.trim().orEmpty().ifBlank {
+                        if (step.tool == "prepare_social_post") "Facebook" else "WhatsApp"
+                    }
+                    val recipient = step.params["recipient"]?.trim().orEmpty()
+                    val readableSummary = buildString {
+                        append(step.description.ifBlank { "অ্যাকশন অনুমোদন" })
+                        append("\n• মাধ্যম: $platform")
+                        if (recipient.isNotBlank()) append("\n• প্রাপক: $recipient")
+                    }
+
                     onApprovalNeeded(
                         PendingApprovalRequest(
                             step = step,
-                            summaryBengali = "${step.description.ifBlank { step.tool }}\nতথ্য: ${step.params}",
-                            onConfirm = { executeWithRetry(step) },
+                            summaryBengali = readableSummary,
+                            initialDraft = extractedDraft,
+                            hasEditableDraft = isDraftTool,
+                            onConfirm = { editedDraft ->
+                                val patchedStep = if (isDraftTool && editedDraft.isNotBlank()) {
+                                    val updatedParams = step.params.toMutableMap().apply {
+                                        if (step.tool == "prepare_message") {
+                                            put("message", editedDraft.trim())
+                                        } else {
+                                            put("content", editedDraft.trim())
+                                        }
+                                        if (get("platform").isNullOrBlank()) {
+                                            put("platform", platform.lowercase())
+                                        }
+                                    }
+                                    step.copy(params = updatedParams)
+                                } else {
+                                    step
+                                }
+                                executeWithRetry(patchedStep)
+                            },
                             onReject = { }
                         )
                     )
@@ -100,18 +139,26 @@ class AgentEngine(
                 }
 
                 when (val actionResult = executeWithRetry(step)) {
-                    is ActionResult.Verified -> completedLogs.add("✓ ${actionResult.messageBengali}")
+                    is ActionResult.Verified -> completedLogs.add(actionResult.messageBengali)
                     is ActionResult.Failed -> failedLogs.add("✕ ${actionResult.reasonBengali}")
+                }
+
+                if (idx < plan.steps.lastIndex && step.tool in uiTransitionTools) {
+                    delay(850L)
                 }
             }
 
             val finalStatus = if (failedLogs.isEmpty()) "COMPLETED" else "FAILED"
-            val summary = (completedLogs + failedLogs).joinToString(" | ")
+            val summary = (completedLogs.map { "✓ $it" } + failedLogs).joinToString(" | ")
             agentRunDao.update(AgentRunEntity(runId, objective, summary, finalStatus))
+
+            if (failedLogs.isEmpty() && plan.steps.size == 1 && plan.steps[0].tool in directResultTools && completedLogs.isNotEmpty()) {
+                return completedLogs.first()
+            }
 
             return buildString {
                 append(plan.replyBengali)
-                if (completedLogs.isNotEmpty()) append("\nসম্পন্ন: ${completedLogs.joinToString(", ")}")
+                if (completedLogs.isNotEmpty()) append("\nসম্পন্ন: ${completedLogs.joinToString(", ") { "✓ $it" }}")
                 if (failedLogs.isNotEmpty()) append("\nব্যর্থ: ${failedLogs.joinToString(", ")}")
             }
         } catch (ce: CancellationException) {

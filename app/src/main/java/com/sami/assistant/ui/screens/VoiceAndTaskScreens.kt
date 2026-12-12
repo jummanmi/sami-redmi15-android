@@ -204,9 +204,9 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(
                     "Kore" to "Kore (তরুণী · উষ্ণ)",
-                    "Puck" to "Puck (প্রাণবন্ত)",
-                    "Charon" to "Charon (গম্ভীর)",
-                    "Fenrir" to "Fenrir (দৃঢ়)"
+                    "Leda" to "Leda (কিশোরী · প্রাণবন্ত)",
+                    "Zephyr" to "Zephyr (তরুণী · স্পষ্ট)",
+                    "Aoede" to "Aoede (তরুণী · কোমল)"
                 ).forEach { (id, label) ->
                     FilterChip(
                         selected = voiceProfile == id,
@@ -224,7 +224,7 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
 
             if (phoneVoices.isNotEmpty()) {
                 Text(
-                    text = "ফোনের ইনস্টল করা বাংলা ভয়েস (অফলাইন/ব্যাকআপ):",
+                    text = "ফোনের অফলাইন নারী বাংলা ভয়েস (ব্যাকআপ):",
                     color = SamiColors.TextMuted,
                     fontSize = 11.sp
                 )
@@ -232,10 +232,14 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
                     FilterChip(
                         selected = selectedPhoneVoice.isBlank(),
                         onClick = { vm.setPhoneVoice("", preview = true) },
-                        label = { Text("স্বয়ংক্রিয়", fontSize = 11.sp) }
+                        label = { Text("স্বয়ংক্রিয় (নারী)", fontSize = 11.sp) }
                     )
-                    phoneVoices.take(8).forEach { vName ->
-                        val shortLabel = vName.removePrefix("bn-").removeSuffix("-local")
+                    val femaleCodes = listOf("-bnf", "-bdf", "-inf", "-bna", "-bnc", "-bdc", "female")
+                    phoneVoices.take(6).forEach { vName ->
+                        val lower = vName.lowercase()
+                        val isFem = femaleCodes.any { lower.contains(it) }
+                        val base = vName.removePrefix("bn-").removeSuffix("-local").replace("-network", " (নেট)")
+                        val shortLabel = if (isFem) "$base · নারী" else "$base · নারী পিচ"
                         FilterChip(
                             selected = selectedPhoneVoice == vName,
                             onClick = { vm.setPhoneVoice(vName, preview = true) },
@@ -247,9 +251,9 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
 
             Text(
                 text = if (apiKeyState.isBlank()) {
-                    "নোট: API Key দিলে আসল তরুণী AI কণ্ঠ (Kore) পাবেন; আর অফলাইন ভয়েসে পুরুষ শোনা গেলে উপরের তালিকা থেকে অন্য কোড বা নিচের Google TTS থেকে নারী বাংলা ভয়েস ডাউনলোড করুন।"
+                    "নোট: API Key দিলে আসল তরুণী AI কণ্ঠ (Kore / Leda / Zephyr / Aoede) পাবেন; অফলাইনেও কেবল নারী ভয়েস চালু থাকবে।"
                 } else {
-                    "নোট: AI কণ্ঠ কোটা পূর্ণ হলে ব্যাকআপ হিসেবে উপরের ফোনের বাংলা ভয়েস চলে।"
+                    "নোট: AI কণ্ঠ কোটা পূর্ণ হলে ব্যাকআপ হিসেবে উপরের ফোনের নারী বাংলা ভয়েস চলবে।"
                 },
                 color = SamiColors.TextMuted,
                 fontSize = 11.sp
