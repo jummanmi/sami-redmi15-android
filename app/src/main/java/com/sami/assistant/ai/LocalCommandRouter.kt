@@ -2,6 +2,7 @@ package com.sami.assistant.ai
 
 import com.sami.assistant.core.BengaliDateTime
 import com.sami.assistant.core.SecurityPolicy
+import kotlin.math.roundToLong
 
 object LocalCommandRouter {
 
@@ -13,7 +14,7 @@ object LocalCommandRouter {
 
     private val bengaliDigits = listOf('০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯')
 
-    private fun toBengaliDigits(value: Int): String =
+    private fun toBengaliDigits(value: Number): String =
         value.toString().map { ch ->
             val d = ch.digitToIntOrNull()
             if (d != null && d in 0..9) bengaliDigits[d] else ch
@@ -67,8 +68,58 @@ object LocalCommandRouter {
             return LocalMatch.DirectReply("ঠিক আছে, থামলাম।", stopVoice = true)
         }
 
-        if (effLower.contains("সময়") || effLower.contains("কয়টা বাজে") || effLower.contains("তারিখ") || effLower == "time") {
+        // Offline natural Stonic companion greetings & help
+        when {
+            effLower.contains("আসসালামু") || effLower == "সালাম" || effLower in setOf("হ্যালো", "হাই", "hello", "hi") ->
+                return LocalMatch.DirectReply("ওয়ালাইকুমুস সালাম, বস! আমি সামি—আপনার কাজে সাহায্য করার জন্য প্রস্তুত আছি।")
+            effLower.contains("কেমন আছ") || effLower.contains("কি অবস্থা") || effLower.contains("কী অবস্থা") ->
+                return LocalMatch.DirectReply("আমি ভালো আছি, বস! আপনি কেমন আছেন? আজ আপনাকে কী কাজে সাহায্য করতে পারি?")
+            effLower.contains("তুমি কে") || effLower.contains("তোমার নাম") || effLower.contains("who are you") ->
+                return LocalMatch.DirectReply("আমি সামি (SAMI)—আপনার Redmi 15-এর ব্যক্তিগত বাংলা এআই অ্যাসিস্ট্যান্ট ও সচিব।")
+            effLower.contains("ধন্যবাদ") || effLower.contains("থ্যাংক") || effLower == "thanks" || effLower == "thank you" ->
+                return LocalMatch.DirectReply("স্বাগতম, বস! সবসময় আপনার পাশে আছি।")
+            effLower.contains("কী কী করতে পার") || effLower.contains("কি কি করতে পার") || effLower == "help" || effLower == "সাহায্য" ->
+                return LocalMatch.DirectReply(
+                    "বস, আমি অফলাইনেই টর্চ, ভলিউম, ব্রাইটনেস, স্ক্রিন লক/আনলক, স্ক্রিনশট, অ্যাপ খোলা, নোট/রিমাইন্ডার, অ্যালার্ম, টাইমার ও সময় বলতে পারি; আর Gemini API Key দিলে যেকোনো AI প্রশ্নের উত্তরও দিই।"
+                )
+        }
+
+        if (effLower.contains("সময়") || effLower.contains("সময়") || effLower.contains("কয়টা বাজে") || effLower.contains("তারিখ") || effLower == "time") {
             return LocalMatch.DirectReply("এখন ${BengaliDateTime.formatNow()}।")
+        }
+
+        // Offline Social Greeting / Message Draft (WhatsApp, Messenger, Telegram, Gmail)
+        if (
+            (effLower.contains("খসড়া") || effLower.contains("খসড়া") || effLower.contains("শুভেচ্ছা") || effLower.contains("draft")) &&
+            (effLower.contains("হোয়াটসঅ্যাপ") || effLower.contains("হোয়াটসঅ্যাপ") || effLower.contains("whatsapp") ||
+                effLower.contains("মেসেঞ্জার") || effLower.contains("messenger") ||
+                effLower.contains("টেলিগ্রাম") || effLower.contains("telegram") ||
+                effLower.contains("জিমেইল") || effLower.contains("gmail"))
+        ) {
+            val platform = when {
+                effLower.contains("টেলিগ্রাম") || effLower.contains("telegram") -> "telegram"
+                effLower.contains("মেসেঞ্জার") || effLower.contains("messenger") -> "messenger"
+                effLower.contains("জিমেইল") || effLower.contains("gmail") -> "gmail"
+                else -> "whatsapp"
+            }
+            val draftText = "আসসালামু আলাইকুম! কেমন আছেন? আশা করি দিনটি ভালো কাটছে।"
+            return LocalMatch.Plan(
+                AgentBrainOutput(
+                    replyBengali = "বস, আপনার জন্য শুভেচ্ছা বার্তার খসড়া তৈরি করেছি।",
+                    steps = listOf(
+                        PlannedStep(
+                            tool = "prepare_message",
+                            params = mapOf(
+                                "platform" to platform,
+                                "recipient" to "বন্ধু",
+                                "message" to draftText
+                            ),
+                            description = "${platform.replaceFirstChar { it.uppercase() }}-এ শুভেচ্ছা বার্তার খসড়া পাঠানো",
+                            requiresApproval = true
+                        )
+                    )
+                )
+            )
         }
 
         if (effLower.contains("হোম স্ক্রিন") || effLower.contains("home screen") || effLower == "হোম") {
@@ -359,6 +410,47 @@ object LocalCommandRouter {
             )
         }
 
+        val alarmMatch = Regex("""([০-৯\d]{1,2})(?::([০-৯\d]{1,2}))?\s*(?:টা|টায়|টায়|am|pm|এ)?\s*(?:অ্যালার্ম|এলার্ম|alarm)""", RegexOption.IGNORE_CASE).find(effective)
+        if (alarmMatch != null) {
+            val rawHour = toAsciiDigits(alarmMatch.groupValues[1]).toIntOrNull() ?: 7
+            val rawMin = toAsciiDigits(alarmMatch.groupValues[2].ifBlank { "0" }).toIntOrNull() ?: 0
+            val hour = when {
+                (effLower.contains("রাত") || effLower.contains("বিকাল") || effLower.contains("সন্ধ্যা") || effLower.contains("pm")) && rawHour in 1..11 -> rawHour + 12
+                else -> rawHour.coerceIn(0, 23)
+            }
+            return LocalMatch.Plan(
+                AgentBrainOutput(
+                    replyBengali = "অ্যালার্ম সেট করছি, বস।",
+                    steps = listOf(
+                        PlannedStep(
+                            tool = "set_alarm",
+                            params = mapOf("hour" to hour.toString(), "minute" to rawMin.coerceIn(0, 59).toString(), "label" to "সামি অ্যালার্ম"),
+                            description = "অ্যালার্ম সেট"
+                        )
+                    )
+                )
+            )
+        }
+
+        val reminderMatch = Regex("""^(?:রিমাইন্ডার দাও|রিমাইন্ডার সেট করো|মনে করিয়ে দিও|টাস্ক যোগ করো|কাজ যোগ করো|remind me(?: to)?)\s+(.+)$""", RegexOption.IGNORE_CASE).find(effective)
+        if (reminderMatch != null) {
+            val title = reminderMatch.groupValues[1].trim()
+            if (title.isNotEmpty()) {
+                return LocalMatch.Plan(
+                    AgentBrainOutput(
+                        replyBengali = "ঠিক আছে বস, রিমাইন্ডার তালিকায় যুক্ত করছি।",
+                        steps = listOf(
+                            PlannedStep(
+                                tool = "create_task",
+                                params = mapOf("title" to title, "minutesFromNow" to "30"),
+                                description = "রিমাইন্ডার ও টাস্ক সংরক্ষণ"
+                            )
+                        )
+                    )
+                )
+            }
+        }
+
         val openBn = Regex("""^(.+?)\s+(খোলো|খুলো|চালু করো|ওপেন করো)$""").find(effective)
         val openEn = Regex("""^open\s+(.+)$""", RegexOption.IGNORE_CASE).find(effective)
         val appTarget = openBn?.groupValues?.get(1)?.trim() ?: openEn?.groupValues?.get(1)?.trim()
@@ -418,6 +510,27 @@ object LocalCommandRouter {
                     )
                 )
             )
+        }
+
+        // Offline simple math calculation
+        val mathMatch = Regex("""([০-৯\d]+(?:\.[০-৯\d]+)?)\s*([+\-*/×÷])\s*([০-৯\d]+(?:\.[০-৯\d]+)?)""").find(effective)
+        if (mathMatch != null) {
+            val a = toAsciiDigits(mathMatch.groupValues[1]).toDoubleOrNull()
+            val op = mathMatch.groupValues[2]
+            val b = toAsciiDigits(mathMatch.groupValues[3]).toDoubleOrNull()
+            if (a != null && b != null) {
+                val res = when (op) {
+                    "+" -> a + b
+                    "-" -> a - b
+                    "*", "×" -> a * b
+                    "/", "÷" -> if (b != 0.0) a / b else null
+                    else -> null
+                }
+                if (res != null) {
+                    val formatted = if (res % 1.0 == 0.0) toBengaliDigits(res.roundToLong()) else toBengaliDigits(String.format("%.2f", res).toDouble())
+                    return LocalMatch.DirectReply("ফলাফল হলো $formatted, বস।")
+                }
+            }
         }
 
         return LocalMatch.DelegateToAI

@@ -14,25 +14,25 @@ class VoiceOutputManager(context: Context) : TextToSpeech.OnInitListener {
     private var ready = false
     private var pendingUtterance: Triple<String, () -> Unit, () -> Unit>? = null
     var speechRate: Float = 1.0f
+    var voiceProfile: String = "Kore"
+
+    private fun pitchForProfile(): Float = when (voiceProfile) {
+        "Puck" -> 1.08f
+        "Charon" -> 0.94f
+        "Fenrir" -> 0.86f
+        else -> 1.18f // Kore (তরুণী · উষ্ণ)
+    }
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             val bdResult = tts.setLanguage(Locale("bn", "BD"))
             if (bdResult == TextToSpeech.LANG_MISSING_DATA || bdResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-                tts.setLanguage(Locale("bn", "IN"))
+                val inResult = tts.setLanguage(Locale("bn", "IN"))
+                if (inResult == TextToSpeech.LANG_MISSING_DATA || inResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts.setLanguage(Locale.getDefault())
+                }
             }
-            val femaleBnVoice = tts.voices?.firstOrNull { v ->
-                v.locale.language == "bn" && (
-                    v.name.contains("female", ignoreCase = true) ||
-                        v.name.contains("bdf", ignoreCase = true) ||
-                        v.name.contains("inf", ignoreCase = true) ||
-                        v.name.contains("tanisha", ignoreCase = true)
-                    )
-            }
-            if (femaleBnVoice != null) {
-                tts.voice = femaleBnVoice
-            }
-            tts.setPitch(1.18f)
+            applyVoiceSelection()
             ready = true
             pendingUtterance?.let { (text, onStart, onDone) ->
                 pendingUtterance = null
@@ -46,6 +46,28 @@ class VoiceOutputManager(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    fun applyVoiceSelection() {
+        if (!ready) return
+        val preferMale = voiceProfile in setOf("Charon", "Fenrir")
+        val voices = tts.voices?.filter { it.locale.language == "bn" }.orEmpty()
+        val chosen = if (preferMale) {
+            voices.firstOrNull {
+                it.name.contains("male", ignoreCase = true) && !it.name.contains("female", ignoreCase = true)
+            } ?: voices.firstOrNull()
+        } else {
+            voices.firstOrNull { v ->
+                v.name.contains("female", ignoreCase = true) ||
+                    v.name.contains("bdf", ignoreCase = true) ||
+                    v.name.contains("inf", ignoreCase = true) ||
+                    v.name.contains("tanisha", ignoreCase = true)
+            } ?: voices.firstOrNull()
+        }
+        if (chosen != null) {
+            runCatching { tts.voice = chosen }
+        }
+        runCatching { tts.setPitch(pitchForProfile()) }
+    }
+
     fun speak(text: String, onStart: () -> Unit = {}, onDone: () -> Unit = {}) {
         if (text.isBlank()) {
             mainHandler.post { onDone() }
@@ -55,7 +77,7 @@ class VoiceOutputManager(context: Context) : TextToSpeech.OnInitListener {
             pendingUtterance = Triple(text, onStart, onDone)
             return
         }
-        tts.setPitch(1.18f)
+        tts.setPitch(pitchForProfile())
         tts.setSpeechRate(speechRate)
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
@@ -71,7 +93,9 @@ class VoiceOutputManager(context: Context) : TextToSpeech.OnInitListener {
                 mainHandler.post { onDone() }
             }
         })
-        val res = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+        val res = runCatching {
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+        }.getOrDefault(TextToSpeech.ERROR)
         if (res == TextToSpeech.ERROR) {
             mainHandler.post { onDone() }
         }
@@ -79,12 +103,14 @@ class VoiceOutputManager(context: Context) : TextToSpeech.OnInitListener {
 
     fun stop() {
         pendingUtterance = null
-        tts.stop()
+        runCatching { tts.stop() }
     }
 
     fun shutdown() {
         pendingUtterance = null
-        tts.stop()
-        tts.shutdown()
+        runCatching {
+            tts.stop()
+            tts.shutdown()
+        }
     }
 }

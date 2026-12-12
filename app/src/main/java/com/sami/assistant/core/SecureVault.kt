@@ -74,5 +74,9 @@ class SecureVault(context: Context) {
         const val KEY_MEMORY_ENABLED = "memory_enabled"
         const val KEY_SCREEN_READ_CONSENT = "screen_read_consent"
         const val KEY_TTS_SPEECH_RATE = "tts_speech_rate"
+        const val KEY_TTS_ENABLED = "tts_enabled"
+        const val KEY_VOICE_PROFILE = "voice_profile"
+        const val KEY_PERSONA = "assistant_persona"
+        const val KEY_PROACTIVE_CARE = "proactive_care_enabled"
     }
 }

@@ -10,15 +10,18 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -73,6 +76,10 @@ fun ConnectedAppsScreen(vm: SamiViewModel) {
 fun ApiSettingsScreen(vm: SamiViewModel) {
     val savedKey by vm.apiKeyState.collectAsState()
     val savedModel by vm.selectedModel.collectAsState()
+    val testResult by vm.apiTestResult.collectAsState()
+    val isTesting by vm.isTestingApi.collectAsState()
+    val context = LocalContext.current
+
     var keyInput by remember(savedKey) { mutableStateOf(savedKey) }
     var modelInput by remember(savedModel) { mutableStateOf(savedModel) }
     var savedNotice by remember { mutableStateOf(false) }
@@ -82,42 +89,79 @@ fun ApiSettingsScreen(vm: SamiViewModel) {
             .fillMaxSize()
             .background(SamiColors.DeepBlack)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text("AI ও API সেটিংস", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SamiColors.TextPrimary)
-        Text("আপনার নিজস্ব Google AI Studio ফ্রি-টিয়ার API Key ব্যবহার করুন (ফোন Keystore-এ এনক্রিপ্টেড থাকে)। ফ্রি-টিয়ারে প্রতি মিনিট ও দৈনিক অনুরোধের সীমা থাকে; কোটা শেষ হলে ৪২৯ ত্রুটি দেখাবে এবং লোকাল অফলাইন কমান্ড চালু থাকবে।", color = SamiColors.TextMuted, fontSize = 12.sp)
-        Spacer(Modifier.height(12.dp))
+        Text(
+            "বুদ্ধিমত্তাভিত্তিক AI চ্যাটের জন্য আপনার Google AI Studio ফ্রি Gemini API Key দিন (ফোন Keystore-এ এনক্রিপ্টেড থাকে)। অফলাইন কমান্ড Key ছাড়াও সবসময় কাজ করে।",
+            color = SamiColors.TextMuted,
+            fontSize = 12.sp
+        )
+
+        OutlinedButton(onClick = {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }) {
+            Text("ফ্রি Gemini API Key সংগ্রহ করুন (Google AI Studio)", fontSize = 12.sp)
+        }
 
         OutlinedTextField(
             value = keyInput,
             onValueChange = { keyInput = it; savedNotice = false },
-            label = { Text("Gemini API Key") },
+            label = { Text("Gemini API Key (AIza...)") },
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
         )
-        Spacer(Modifier.height(10.dp))
-        Text("নির্দিষ্ট স্থির মডেল (পরিবর্তন না করলে এটিই থাকবে):", color = SamiColors.TextPrimary)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+
+        Text("কার্যকর Gemini মডেল নির্বাচন করুন:", color = SamiColors.TextPrimary, fontWeight = FontWeight.Medium)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             GeminiProvider.AVAILABLE_MODELS.forEach { m ->
                 FilterChip(
                     selected = modelInput == m,
                     onClick = { modelInput = m },
                     label = {
-                        Text(
-                            if (m == GeminiProvider.DEFAULT_MODEL) "$m (দ্রুতগতির · প্রস্তাবিত)" else m,
-                            fontSize = 12.sp
-                        )
+                        val suffix = when (m) {
+                            "gemini-2.5-flash" -> " (দ্রুতগতির · প্রস্তাবিত)"
+                            "gemini-2.5-flash-lite" -> " (অতি হালকা ও ফ্রি-ফ্রেন্ডলি)"
+                            else -> " (গভীর বিশ্লেষণ)"
+                        }
+                        Text("$m$suffix", fontSize = 12.sp)
                     }
                 )
             }
         }
 
-        Button(onClick = { vm.saveApiSettings(keyInput, modelInput); savedNotice = true }) {
-            Text("এনক্রিপ্টেড সংরক্ষণ করুন")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { vm.testAndSaveApiKey(keyInput, modelInput); savedNotice = true },
+                enabled = !isTesting
+            ) {
+                Text(if (isTesting) "পরীক্ষা হচ্ছে..." else "সংরক্ষণ ও পরীক্ষা করুন")
+            }
+            OutlinedButton(onClick = { vm.saveApiSettings(keyInput, modelInput); savedNotice = true }) {
+                Text("শুধু সংরক্ষণ")
+            }
         }
-        if (savedNotice) {
-            Text("সেটিংস নিরাপদে সংরক্ষিত হয়েছে।", color = SamiColors.SuccessGreen, modifier = Modifier.padding(top = 8.dp))
+
+        testResult?.let { (ok, msg) ->
+            Text(
+                text = msg,
+                color = if (ok) SamiColors.SuccessGreen else SamiColors.DangerRed,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(SamiColors.DarkNavy)
+                    .border(1.dp, if (ok) SamiColors.SuccessGreen.copy(alpha = 0.5f) else SamiColors.DangerRed.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                    .padding(10.dp)
+            )
+        }
+        if (savedNotice && testResult == null && !isTesting) {
+            Text("সেটিংস নিরাপদে সংরক্ষিত হয়েছে।", color = SamiColors.SuccessGreen, fontSize = 12.sp)
         }
     }
 }
@@ -255,7 +299,7 @@ fun PrivacyAndPermissionsScreen(vm: SamiViewModel) {
 
         Text("Xiaomi Redmi 15 (HyperOS 3) ব্যাটারি ও লক-স্ক্রিন নির্দেশিকা:", color = SamiColors.CyanGlow, fontWeight = FontWeight.SemiBold)
         Text(
-            "ব্যাকগ্রাউন্ডে ভয়েস সার্ভিস ও স্ক্রিন কন্ট্রোল স্থায়ী রাখতে App Info → Battery saver → 'No restrictions', 'Autostart' এবং 'Show on Lock screen' সক্রিয় করুন। পিন/ফিঙ্গারপ্রিন্ট ছাড়া দ্রুত আনলকের জন্য Android Settings → Smart Lock / Extend Unlock ব্যবহার করতে পারেন।",
+            "ব্যাকগ্রাউন্ডে ভয়েস সার্ভিস স্থায়ী রাখতে ও Restricted Settings খুলতে App Info-তে উপরের ডানদিকের ⋮ মেনু থেকে 'Allow restricted settings' অন করুন, Battery saver → 'No restrictions', 'Autostart' এবং 'Show on Lock screen' সক্রিয় করুন।",
             color = SamiColors.TextMuted,
             fontSize = 12.sp
         )
@@ -263,7 +307,7 @@ fun PrivacyAndPermissionsScreen(vm: SamiViewModel) {
             val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
-        }) { Text("অ্যাপ ব্যাটারি ও অনুমতি সেটিংস খুলুন") }
+        }) { Text("অ্যাপ ব্যাটারি ও Restricted সেটিংস খুলুন") }
     }
 }
 
@@ -304,8 +348,8 @@ fun AssistantSettingsScreen(vm: SamiViewModel) {
         Spacer(Modifier.height(10.dp))
         Text("• ওয়েক-ওয়ার্ড: \"সামি\" (অপরিবর্তনীয়)", color = SamiColors.TextPrimary)
         Text("• প্রাথমিক ভাষা: বাংলা (বাংলাদেশ)", color = SamiColors.TextPrimary)
-        Text("• কণ্ঠস্বর: সামি (স্বাভাবিক নারী কণ্ঠস্বর)", color = SamiColors.CyanGlow)
-        Text("• অফলাইন মোড: API Key না থাকলেও স্ক্রিন/টর্চ/ভলিউম/নোট কমান্ড কাজ করে", color = SamiColors.TextMuted, fontSize = 13.sp)
+        Text("• কণ্ঠস্বর: সামি (Kore · স্বাভাবিক নারী কণ্ঠস্বর)", color = SamiColors.CyanGlow)
+        Text("• অফলাইন মোড: API Key না থাকলেও স্ক্রিন/টর্চ/ভলিউম/নোট/খসড়া কমান্ড কাজ করে", color = SamiColors.TextMuted, fontSize = 13.sp)
         Spacer(Modifier.height(14.dp))
         Button(
             onClick = { vm.stopSpeakingOrAction() },

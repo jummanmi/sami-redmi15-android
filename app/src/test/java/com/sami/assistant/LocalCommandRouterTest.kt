@@ -47,4 +47,19 @@ class LocalCommandRouterTest {
         assertEquals("set_timer", timer.output.steps.first().tool)
         assertEquals("300", timer.output.steps.first().params["seconds"])
     }
+
+    @Test fun offlineSocialDraftReminderGreetingAndMathWorkWithoutApiKey() {
+        val draft = LocalCommandRouter.route("হোয়াটসঅ্যাপে একটি শুভেচ্ছা বার্তার খসড়া তৈরি করো") as LocalCommandRouter.LocalMatch.Plan
+        assertEquals("prepare_message", draft.output.steps.first().tool)
+        assertTrue(draft.output.steps.first().requiresApproval)
+
+        val reminder = LocalCommandRouter.route("রিমাইন্ডার দাও সন্ধ্যায় ঔষধ খাওয়া") as LocalCommandRouter.LocalMatch.Plan
+        assertEquals("create_task", reminder.output.steps.first().tool)
+
+        val greeting = LocalCommandRouter.route("কেমন আছো") as LocalCommandRouter.LocalMatch.DirectReply
+        assertTrue(greeting.text.contains("বস"))
+
+        val math = LocalCommandRouter.route("২৫ + ১৫ কত") as LocalCommandRouter.LocalMatch.DirectReply
+        assertTrue(math.text.contains("৪০"))
+    }
 }

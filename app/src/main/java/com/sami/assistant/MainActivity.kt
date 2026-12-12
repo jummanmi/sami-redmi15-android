@@ -126,21 +126,26 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             },
-                            title = { Text(currentRoute.labelBn) },
+                            title = {
+                                Text(if (currentRoute == SamiRoute.HOME) "SAMI · সামি" else currentRoute.labelBn)
+                            },
                             colors = TopAppBarDefaults.topAppBarColors(
                                 containerColor = SamiColors.DarkNavy,
                                 titleContentColor = SamiColors.TextPrimary
                             ),
                             actions = {
-                                TextButton(onClick = { drawerOpen = true }) {
-                                    Text("সব মেনু (১০)", color = SamiColors.SoftBlue)
+                                TextButton(onClick = { navigateTo(SamiRoute.PRIVACY) }) {
+                                    Text("অনুমতি", color = SamiColors.SoftBlue)
+                                }
+                                TextButton(onClick = { navigateTo(SamiRoute.API) }) {
+                                    Text("API", color = SamiColors.CyanGlow)
                                 }
                             }
                         )
                     },
                     bottomBar = {
                         NavigationBar(containerColor = SamiColors.DarkNavy) {
-                            listOf(SamiRoute.HOME, SamiRoute.CHAT, SamiRoute.VOICE, SamiRoute.TASKS, SamiRoute.AUTOMATION).forEach { route ->
+                            listOf(SamiRoute.HOME, SamiRoute.CHAT, SamiRoute.VOICE, SamiRoute.TASKS).forEach { route ->
                                 NavigationBarItem(
                                     selected = currentRoute == route,
                                     onClick = { navigateTo(route) },
@@ -148,12 +153,23 @@ class MainActivity : ComponentActivity() {
                                     label = { Text(route.labelBn) }
                                 )
                             }
+                            NavigationBarItem(
+                                selected = drawerOpen,
+                                onClick = { drawerOpen = true },
+                                icon = { Icon(Icons.Default.Menu, contentDescription = "সব মেনু") },
+                                label = { Text("সব মেনু") }
+                            )
                         }
                     }
                 ) { padding ->
                     Box(Modifier.padding(padding).fillMaxSize()) {
                         when (currentRoute) {
-                            SamiRoute.HOME -> HomeScreen(vm) { navigateTo(SamiRoute.CHAT) }
+                            SamiRoute.HOME -> HomeScreen(
+                                vm = vm,
+                                onOpenChat = { navigateTo(SamiRoute.CHAT) },
+                                onOpenApi = { navigateTo(SamiRoute.API) },
+                                onOpenVoice = { navigateTo(SamiRoute.VOICE) }
+                            )
                             SamiRoute.CHAT -> ChatScreen(vm)
                             SamiRoute.VOICE -> VoiceAssistantScreen(vm)
                             SamiRoute.TASKS -> TaskManagerScreen(vm)

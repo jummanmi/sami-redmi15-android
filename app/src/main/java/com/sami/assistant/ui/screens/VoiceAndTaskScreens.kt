@@ -1,15 +1,26 @@
 package com.sami.assistant.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -17,45 +28,194 @@ import com.sami.assistant.core.BengaliDateTime
 import com.sami.assistant.ui.SamiColors
 import com.sami.assistant.ui.SamiViewModel
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VoiceAssistantScreen(vm: SamiViewModel) {
     val bgListening by vm.backgroundListening.collectAsState()
     val bgError by vm.backgroundServiceError.collectAsState()
     val handsFree by vm.handsFreeEnabled.collectAsState()
+    val ttsEnabled by vm.ttsEnabled.collectAsState()
+    val voiceProfile by vm.voiceProfile.collectAsState()
+    val persona by vm.persona.collectAsState()
     val messages by vm.messages.collectAsState()
     val speechRate by vm.ttsRate.collectAsState()
 
-    Column(modifier = Modifier.fillMaxSize().background(SamiColors.DeepBlack).padding(16.dp)) {
-        Text("ভয়েস অ্যাসিস্ট্যান্ট (\"সামি\")", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SamiColors.TextPrimary)
-        Spacer(Modifier.height(12.dp))
+    val bgPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        if (results[Manifest.permission.RECORD_AUDIO] == true) {
+            vm.toggleBackgroundWakeService(true)
+        }
+    }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SamiColors.DeepBlack)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("ভয়েস অ্যাসিস্ট্যান্ট ও ওয়েক-ওয়ার্ড (\"সামি\")", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SamiColors.TextPrimary)
+
+        // Background Wake Service Card with crystal-clear ON/OFF indicator
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(SamiColors.DarkNavy)
+                .border(1.dp, SamiColors.BorderNavy, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Column(Modifier.weight(1f)) {
-                Text("ব্যাকগ্রাউন্ড ওয়েক-ওয়ার্ড (\"সামি\")", color = SamiColors.TextPrimary)
-                Text("সক্রিয় থাকলে স্থায়ী মাইক্রোফোন বিজ্ঞপ্তি দেখাবে এবং যেকোনো কমান্ড সরাসরি চালাবে", color = SamiColors.TextMuted, fontSize = 12.sp)
+                Text("নিরবচ্ছিন্ন ওয়েক-ওয়ার্ড মোড (\"সামি\")", color = SamiColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = if (bgListening) "অবস্থা: চালু আছে ✓ (ব্যাকগ্রাউন্ড মাইক্রোফোন সক্রিয়)" else "অবস্থা: বন্ধ আছে",
+                    color = if (bgListening) SamiColors.SuccessGreen else SamiColors.TextMuted,
+                    fontSize = 12.sp
+                )
             }
-            Switch(checked = bgListening, onCheckedChange = { vm.toggleBackgroundWakeService(it) })
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = {
+                    if (bgListening) {
+                        vm.toggleBackgroundWakeService(false)
+                    } else {
+                        val started = vm.toggleBackgroundWakeService(true)
+                        if (!started) {
+                            val perms = buildList {
+                                add(Manifest.permission.RECORD_AUDIO)
+                                if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+                            }.toTypedArray()
+                            bgPermLauncher.launch(perms)
+                        }
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (bgListening) SamiColors.SuccessGreen else SamiColors.SoftBlue
+                )
+            ) {
+                Text(
+                    text = if (bgListening) "সক্রিয় ✓" else "চালু করুন",
+                    color = SamiColors.DeepBlack,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+            }
         }
 
         bgError?.let { err ->
-            Spacer(Modifier.height(6.dp))
             Text(err, color = SamiColors.DangerRed, fontSize = 12.sp)
         }
 
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("হ্যান্ডস-ফ্রি কথোপকথন মোড", color = SamiColors.TextPrimary)
+        // Hands-free toggle
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(SamiColors.DarkNavy)
+                .border(1.dp, SamiColors.BorderNavy, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("হ্যান্ডস-ফ্রি কথোপকথন মোড", color = SamiColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = if (handsFree) "চালু ✓ (উত্তর শেষে আবার শুনবে)" else "বন্ধ",
+                    color = if (handsFree) SamiColors.SuccessGreen else SamiColors.TextMuted,
+                    fontSize = 12.sp
+                )
+            }
             Switch(checked = handsFree, onCheckedChange = { vm.setHandsFree(it) })
         }
 
-        Spacer(Modifier.height(12.dp))
+        // TTS Voice Output toggle
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(SamiColors.DarkNavy)
+                .border(1.dp, SamiColors.BorderNavy, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("সামির কণ্ঠে উত্তর (TTS)", color = SamiColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = if (ttsEnabled) "চালু ✓" else "নিঃশব্দ (Mute)",
+                    color = if (ttsEnabled) SamiColors.SuccessGreen else Color(0xFFFCA5A5),
+                    fontSize = 12.sp
+                )
+            }
+            Switch(checked = ttsEnabled, onCheckedChange = { vm.setTtsEnabled(it) })
+        }
+
+        // Personality & Voice Selector
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(SamiColors.DarkNavy)
+                .border(1.dp, SamiColors.BorderNavy, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("পার্সোনালিটি ও কণ্ঠস্বর", color = SamiColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                OutlinedButton(
+                    onClick = { vm.replaySpeech("আসসালামু আলাইকুম, বস! আমি সামি। আপনার সব কাজে সাহায্য করতে প্রস্তুত আছি।") },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Default.VolumeUp, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("কণ্ঠ পরীক্ষা", fontSize = 12.sp)
+                }
+            }
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    "stonic" to "স্টনিক (আবেগী)",
+                    "jarvis" to "JARVIS সচিব",
+                    "friend" to "স্মার্ট বন্ধু",
+                    "mentor" to "মেন্টর"
+                ).forEach { (id, label) ->
+                    FilterChip(
+                        selected = persona == id,
+                        onClick = { vm.setPersona(id) },
+                        label = { Text(label, fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    "Kore" to "Kore (তরুণী · উষ্ণ)",
+                    "Puck" to "Puck (প্রাণবন্ত)",
+                    "Charon" to "Charon (গম্ভীর)",
+                    "Fenrir" to "Fenrir (দৃঢ়)"
+                ).forEach { (id, label) ->
+                    FilterChip(
+                        selected = voiceProfile == id,
+                        onClick = { vm.setVoiceProfile(id) },
+                        label = { Text(label, fontSize = 12.sp) }
+                    )
+                }
+            }
+        }
+
         Text("কথা বলার গতি: ${"%.1f".format(speechRate)}x", color = SamiColors.TextPrimary)
         Slider(value = speechRate, onValueChange = { vm.setTtsRate(it) }, valueRange = 0.7f..1.5f)
 
-        Spacer(Modifier.height(12.dp))
         Text("ভয়েস কমান্ড ইতিহাস", fontWeight = FontWeight.SemiBold, color = SamiColors.CyanGlow)
-        LazyColumn(modifier = Modifier.weight(1f).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(messages.filter { it.viaVoice && it.role == "USER" }.reversed()) { item ->
+        val voiceHistory = messages.filter { it.viaVoice && it.role == "USER" }.reversed().take(12)
+        if (voiceHistory.isEmpty()) {
+            Text("এখনো কোনো ভয়েস কমান্ড নেই। হোমে গিয়ে মাইকে কথা বলুন।", color = SamiColors.TextMuted, fontSize = 12.sp)
+        } else {
+            voiceHistory.forEach { item ->
                 Text("• ${item.text} (${BengaliDateTime.formatEpochMillis(item.createdAtMillis)})", color = SamiColors.TextMuted, fontSize = 13.sp)
             }
         }

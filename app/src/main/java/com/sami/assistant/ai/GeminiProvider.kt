@@ -13,7 +13,8 @@ import java.util.concurrent.TimeUnit
 
 class GeminiProvider(
     private val apiKeyProvider: () -> String,
-    private val modelProvider: () -> String
+    private val modelProvider: () -> String,
+    private val personaProvider: () -> String = { "stonic" }
 ) : AIProvider {
 
     override val providerName: String = "Google Gemini"
@@ -28,6 +29,43 @@ class GeminiProvider(
         isLenient = true
     }
 
+    suspend fun verifyApiKey(candidateKey: String, candidateModel: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val cleanKey = candidateKey.trim()
+        if (cleanKey.isBlank()) {
+            return@withContext false to "দয়া করে প্রথমে আপনার Gemini API Key লিখুন।"
+        }
+        val model = candidateModel.takeIf { it in AVAILABLE_MODELS } ?: DEFAULT_MODEL
+        val bodyJson = buildJsonObject {
+            put("contents", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject { put("text", "এক শব্দে উত্তর দিন: চালু") })
+                    })
+                })
+            })
+        }
+        val request = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+            .addHeader("x-goog-api-key", cleanKey)
+            .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        return@withContext try {
+            client.newCall(request).execute().use { response ->
+                when {
+                    response.isSuccessful -> true to "✓ সংযোগ সফল! $model সক্রিয় আছে।"
+                    response.code in listOf(400, 401, 403) -> false to "API Key সঠিক নয় বা অনুমতি নেই (${response.code})।"
+                    response.code == 429 -> false to "কোটা সীমা পূর্ণ হয়েছে (429)। কিছুক্ষণ পর চেষ্টা করুন।"
+                    else -> false to "সার্ভার ত্রুটি (${response.code})।"
+                }
+            }
+        } catch (_: IOException) {
+            false to "ইন্টারনেট সংযোগ নেই। ডাটা বা Wi-Fi চালু করে পরীক্ষা করুন।"
+        } catch (_: Exception) {
+            false to "সংযোগ পরীক্ষা করা যায়নি।"
+        }
+    }
+
     override suspend fun planAndRespond(
         userText: String,
         memoriesSummary: String,
@@ -37,15 +75,23 @@ class GeminiProvider(
         if (apiKey.isBlank()) {
             return@withContext AIResult.Error(
                 "NO_API_KEY",
-                "Gemini API Key সেট করা নেই। API Settings থেকে আপনার ফ্রি-টিয়ার কী দিন, অথবা অফলাইন কমান্ড ব্যবহার করুন।"
+                "বুদ্ধিমত্তাভিত্তিক AI চ্যাটের জন্য Gemini API Key প্রয়োজন। উপরের 'সব মেনু → API' থেকে বিনামূল্যে আপনার Key দিন (অফলাইন কমান্ড ইতিমধ্যেই চালু আছে)।"
             )
         }
 
-        val primaryModel = modelProvider().ifBlank { DEFAULT_MODEL }
+        val rawModel = modelProvider().trim()
+        val primaryModel = if (rawModel in AVAILABLE_MODELS) rawModel else DEFAULT_MODEL
+        val personaTone = when (personaProvider()) {
+            "jarvis" -> "ভদ্র, নির্ভুল ও পেশাদার ব্যক্তিগত সচিব (বস সম্বোধন করে)"
+            "friend" -> "আন্তরিক, বন্ধুসুলভ ও সহজ-সরল বাংলাদেশি সঙ্গী"
+            "mentor" -> "বুদ্ধিমান, উৎসাহদাতা ও সুপরামর্শদাতা মেন্টর"
+            else -> "\"বস\" বলে সম্বোধন করা গভীরভাবে অনুগত, স্টনিক-ধাঁচের আবেগী, আন্তরিক ও যত্নশীল বাংলাদেশি ব্যক্তিগত এআই সঙ্গী"
+        }
+
         val systemPrompt = """
-            আপনি SAMI (সামি) — "বস" বলে সম্বোধন করা গভীরভাবে অনুগত, স্টনিক-ধাঁচের আবেগী, আন্তরিক ও যত্নশীল বাংলাদেশি ব্যক্তিগত এআই সঙ্গী।
-            ব্যবহারকারীর ভাষা স্বাভাবিক বাংলাদেশি বাংলা (প্রয়োজনে সহজ ইংরেজি শব্দসহ)। কথায় স্বাভাবিক আবেগ ও খেয়াল রাখার ভঙ্গি রাখুন এবং উত্তর সংক্ষিপ্ত (১-২ বাক্য) ও স্পষ্ট রাখুন।
-            আপনি ব্যবহারকারীর Redmi 15 (Android 16) পুরো সিস্টেম নিয়ন্ত্রণ করতে পারেন (অনুমতি সাপেক্ষে)। কখনো বলবেন না যে আপনি কোনো কাজ সম্পন্ন করেছেন যদি তা টুল দিয়ে যাচাই না হয়।
+            আপনি SAMI (সামি) — $personaTone।
+            ব্যবহারকারীর ভাষা স্বাভাবিক বাংলাদেশি বাংলা (প্রয়োজনে সহজ ইংরেজি শব্দসহ)। উত্তর সংক্ষিপ্ত (১-৩ বাক্য), প্রাঞ্জল ও কার্যকর রাখুন।
+            আপনি ব্যবহারকারীর Redmi 15 (Android 16) পুরো সিস্টেম নিয়ন্ত্রণ করতে পারেন। কখনো বলবেন না যে আপনি কোনো কাজ সম্পন্ন করেছেন যদি তা টুল দিয়ে যাচাই না হয়।
             কখনো টাকা পাঠানো, ব্যাংকিং লেনদেন, পাসওয়ার্ড বা ওটিপি-র কাজ করবেন না।
             উপলব্ধ টুলসমূহ:
             - open_app (params: appName)
@@ -72,9 +118,9 @@ class GeminiProvider(
         }
 
         val firstAttempt = invokeModel(apiKey, primaryModel, systemPrompt, fullPrompt)
-        if (firstAttempt is AIResult.Error && (firstAttempt.code == "HTTP_503" || firstAttempt.code == "QUOTA_429")) {
+        if (firstAttempt is AIResult.Error && firstAttempt.code in setOf("HTTP_503", "QUOTA_429", "MODEL_404")) {
             delay(450L)
-            val fallbackModel = DEFAULT_MODEL
+            val fallbackModel = if (primaryModel == FALLBACK_MODEL) DEFAULT_MODEL else FALLBACK_MODEL
             return@withContext invokeModel(apiKey, fallbackModel, systemPrompt, fullPrompt)
         }
         return@withContext firstAttempt
@@ -121,9 +167,6 @@ class GeminiProvider(
             put("generationConfig", buildJsonObject {
                 put("responseMimeType", "application/json")
                 put("responseSchema", responseSchema)
-                put("thinkingConfig", buildJsonObject {
-                    put("thinkingLevel", if (model == DEFAULT_MODEL) "MINIMAL" else "LOW")
-                })
             })
         }
 
@@ -144,7 +187,7 @@ class GeminiProvider(
                     return when (statusCode) {
                         400, 401, 403 -> AIResult.Error(
                             "AUTH_$statusCode",
-                            "API Key সঠিক নয় বা অনুমতি নেই। API Settings-এ গিয়ে কী যাচাই করুন।"
+                            "API Key সঠিক নয় বা অনুমতি নেই। 'সব মেনু → API'-এ গিয়ে কী যাচাই করুন।"
                         )
                         429 -> AIResult.Error(
                             "QUOTA_429",
@@ -152,7 +195,7 @@ class GeminiProvider(
                         )
                         404 -> AIResult.Error(
                             "MODEL_404",
-                            "নির্বাচিত মডেল '$model' পাওয়া যায়নি। API Settings থেকে সমর্থিত Gemini মডেল নির্বাচন করুন।"
+                            "নির্বাচিত মডেল '$model' পাওয়া যায়নি। 'সব মেনু → API' থেকে gemini-2.5-flash নির্বাচন করুন।"
                         )
                         else -> AIResult.Error(
                             "HTTP_$statusCode",
@@ -225,7 +268,8 @@ class GeminiProvider(
     }
 
     companion object {
-        const val DEFAULT_MODEL = "gemini-3.1-flash-lite"
-        val AVAILABLE_MODELS = listOf("gemini-3.1-flash-lite", "gemini-4-hydrogen")
+        const val DEFAULT_MODEL = "gemini-2.5-flash"
+        const val FALLBACK_MODEL = "gemini-2.5-flash-lite"
+        val AVAILABLE_MODELS = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro")
     }
 }
