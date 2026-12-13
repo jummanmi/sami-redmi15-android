@@ -33,6 +33,7 @@ import com.sami.assistant.data.MemoryEntity
 import com.sami.assistant.data.TaskEntity
 import com.sami.assistant.voice.SamiVoiceService
 import com.sami.assistant.voice.VoiceOutputManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +78,9 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
     private val _ttsEnabled = MutableStateFlow(vault.getBoolean(SecureVault.KEY_TTS_ENABLED, true))
     val ttsEnabled = _ttsEnabled.asStateFlow()
 
+    private val _fastVoiceMode = MutableStateFlow(vault.getBoolean(SecureVault.KEY_FAST_VOICE_MODE, true))
+    val fastVoiceMode = _fastVoiceMode.asStateFlow()
+
     private val _proactiveCareEnabled = MutableStateFlow(vault.getBoolean(SecureVault.KEY_PROACTIVE_CARE, true))
     val proactiveCareEnabled = _proactiveCareEnabled.asStateFlow()
 
@@ -90,7 +94,7 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
     )
     val persona = _persona.asStateFlow()
 
-    private val _screenReadConsent = MutableStateFlow(vault.getBoolean(SecureVault.KEY_SCREEN_READ_CONSENT, false))
+    private val _screenReadConsent = MutableStateFlow(vault.getBoolean(SecureVault.KEY_SCREEN_READ_CONSENT, true))
     val screenReadConsent = _screenReadConsent.asStateFlow()
 
     private val initialTtsRate = (vault.getString(SecureVault.KEY_TTS_SPEECH_RATE, "1.0").toFloatOrNull() ?: 1.0f)
@@ -171,6 +175,7 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         speechRate = initialTtsRate
         voiceProfile = _voiceProfile.value
         preferredPhoneVoiceName = _selectedPhoneVoice.value
+        fastVoiceMode = _fastVoiceMode.value
         onVoicesReady = { list ->
             _availablePhoneVoices.value = list
             _activeVoiceEngine.value = activeEngineSummary
@@ -293,13 +298,17 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
             _status.value = "Thinking"
-            db.conversationDao().insert(ConversationEntity(role = "USER", text = clean, viaVoice = viaVoice))
+            viewModelScope.launch(Dispatchers.IO) {
+                db.conversationDao().insert(ConversationEntity(role = "USER", text = clean, viaVoice = viaVoice))
+            }
             val reply = try {
                 agentEngine.handleUserInput(clean, _memoryEnabled.value, _persona.value)
             } catch (_: Exception) {
                 "দুঃখিত স্যার, কাজটি করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।"
             }
-            db.conversationDao().insert(ConversationEntity(role = "SAMI", text = reply, viaVoice = viaVoice))
+            viewModelScope.launch(Dispatchers.IO) {
+                db.conversationDao().insert(ConversationEntity(role = "SAMI", text = reply, viaVoice = viaVoice))
+            }
 
             if (_ttsEnabled.value && !EmergencyStopController.halted.value) {
                 _status.value = "Speaking"
@@ -316,7 +325,7 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
                             !EmergencyStopController.halted.value &&
                             _pendingApproval.value == null
                         ) {
-                            scheduleAutoRestartListening(550L)
+                            scheduleAutoRestartListening(220L)
                         } else {
                             SamiVoiceService.resumeAfterForegroundCapture()
                         }
@@ -328,7 +337,7 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
                     !EmergencyStopController.halted.value &&
                     _pendingApproval.value == null
                 ) {
-                    scheduleAutoRestartListening(450L)
+                    scheduleAutoRestartListening(220L)
                 } else {
                     SamiVoiceService.resumeAfterForegroundCapture()
                 }
@@ -336,7 +345,7 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun replaySpeech(text: String) {
+    fun replaySpeech(text: String, preferNeural: Boolean = false) {
         if (text.isBlank()) return
         voiceOutput.speak(
             text = text,
@@ -347,11 +356,12 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
             onDone = {
                 _activeVoiceEngine.value = voiceOutput.activeEngineSummary
                 _status.value = "Sleeping"
-            }
+            },
+            preferNeural = preferNeural
         )
     }
 
-    private fun scheduleAutoRestartListening(delayMs: Long = 550L) {
+    private fun scheduleAutoRestartListening(delayMs: Long = 220L) {
         autoRestartJob?.cancel()
         if (!_handsFreeEnabled.value ||
             EmergencyStopController.halted.value ||
@@ -411,7 +421,7 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { manualRecognizer?.destroy() }
         manualRecognizer = null
 
-        val settleMs = if (pausedBackground || hadPrevRecognizer) 240L else 0L
+        val settleMs = if (pausedBackground || hadPrevRecognizer) 120L else 0L
         voiceLaunchJob = viewModelScope.launch {
             if (settleMs > 0L) delay(settleMs)
             if (sessionToken != recognizerSessionToken) return@launch
@@ -538,9 +548,9 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1100L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 950L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 450L)
             }
             runCatching {
                 rec.startListening(intent)
@@ -606,6 +616,12 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setFastVoiceMode(enabled: Boolean) {
+        _fastVoiceMode.value = enabled
+        voiceOutput.fastVoiceMode = enabled
+        vault.putBoolean(SecureVault.KEY_FAST_VOICE_MODE, enabled)
+    }
+
     fun setProactiveCare(enabled: Boolean) {
         _proactiveCareEnabled.value = enabled
         vault.putBoolean(SecureVault.KEY_PROACTIVE_CARE, enabled)
@@ -622,10 +638,10 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
             val sample = when (femaleProfile) {
                 "Leda" -> "হ্যালো স্যার! আমি সামি—প্রাণবন্ত কিশোরী কণ্ঠে আপনার সাথে কথা বলছি।"
                 "Zephyr" -> "আসসালামু আলাইকুম স্যার, আমি সামি। স্পষ্ট ও উজ্জ্বল তরুণী কণ্ঠে প্রস্তুত আছি।"
-                "Aoede" -> "জি স্যার, আমি সামি। কোমল ও স্বাভাবিক তরুণী কণ্ঠে নির্দেশের অপেক্ষায় আছি।"
+                "Aoede" -> "আমি সামি, স্যার। কোমল ও স্বাভাবিক তরুণী কণ্ঠে বাস্তব ও স্পষ্ট উত্তরের জন্য প্রস্তুত।"
                 else -> "আসসালামু আলাইকুম স্যার, আমি সামি। স্বাভাবিক ও উষ্ণ তরুণী কণ্ঠে কথা বলছি।"
             }
-            replaySpeech(sample)
+            replaySpeech(sample, preferNeural = true)
         }
     }
 
@@ -634,10 +650,10 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         vault.putString(SecureVault.KEY_PERSONA, nextPersona)
         if (preview && _ttsEnabled.value) {
             val sample = when (nextPersona) {
-                "jarvis" -> "জি স্যার, JARVIS সচিব মোড চালু হয়েছে। সমস্ত সিস্টেম নির্দেশের অপেক্ষায়।"
-                "friend" -> "আরে স্যার! স্মার্ট বন্ধু মোড চালু হলো—এখন আরও সহজভাবে গল্প ও কাজ করব।"
-                "mentor" -> "শুভ সময়, স্যার। মেন্টর মোডে স্থির ও বুদ্ধিদীপ্ত পরামর্শ নিয়ে আমি প্রস্তুত।"
-                else -> "হ্যাঁ স্যার, স্টনিক আবেগী মোড সক্রিয় হয়েছে—আমি সবসময় আপনার খেয়াল রাখব।"
+                "jarvis" -> "JARVIS সচিব মোড চালু হয়েছে, স্যার। এখন থেকে শুধু তথ্য, যুক্তি ও বাস্তব ঝুঁকি স্পষ্ট জানাব।"
+                "friend" -> "স্মার্ট বন্ধু মোড চালু হলো, স্যার—তোষামোদ ছাড়াই খোলামেলা ও বাস্তব কথা বলব।"
+                "mentor" -> "মেন্টর মোড চালু হয়েছে, স্যার। প্রশংসা নয়, বরং কাজের আসল ত্রুটি ও বাস্তব করণীয় দেখিয়ে দেব।"
+                else -> "স্টনিক মোড সক্রিয় হয়েছে, স্যার—আপনার খেয়াল রাখার পাশাপাশি যা সত্য ও বাস্তব, সেটাই স্পষ্ট বলব।"
             }
             replaySpeech(sample)
         }

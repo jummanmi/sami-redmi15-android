@@ -49,20 +49,20 @@ fun ConnectedAppsScreen(vm: SamiViewModel) {
     val context = LocalContext.current
 
     Column(modifier = Modifier.fillMaxSize().background(SamiColors.DeepBlack).padding(16.dp)) {
-        Text("সংযুক্ত অ্যাপস ও সোশ্যাল খসড়া", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SamiColors.TextPrimary)
-        Text("WhatsApp, Telegram, Facebook, Messenger, YouTube, Gmail — প্রতিটি বার্তা পাঠানোর আগে আপনার অনুমোদন নেওয়া হয়।", color = SamiColors.TextMuted, fontSize = 12.sp)
+        Text("সংযুক্ত অ্যাপস ও সরাসরি নিয়ন্ত্রণ", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SamiColors.TextPrimary)
+        Text("WhatsApp, Messenger, Facebook, Telegram, SMS ও Call সবই অটো-অনুমোদিত—কমান্ড দিলেই সরাসরি কাজ সম্পন্ন হয়।", color = SamiColors.TextMuted, fontSize = 12.sp)
         Spacer(Modifier.height(10.dp))
 
         if (!notifConnected) {
             Button(onClick = {
                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }) { Text("নোটিফিকেশন সারসংক্ষেপের অনুমতি দিন") }
+            }) { Text("নোটিফিকেশন ও মেসেজ পড়ার অনুমতি দিন") }
         }
 
         Spacer(Modifier.height(10.dp))
         Button(onClick = {
-            vm.sendUserPrompt("হোয়াটসঅ্যাপে একটি শুভেচ্ছা বার্তার খসড়া তৈরি করো")
-        }) { Text("নমুনা খসড়া পরীক্ষা করুন") }
+            vm.sendUserPrompt("কী কী নোটিফিকেশন এসেছে পড়ো")
+        }) { Text("নোটিফিকেশন পড়ে শোনান") }
 
         Spacer(Modifier.height(12.dp))
         Text("সাম্প্রতিক নোটিফিকেশন (${notifs.size})", color = SamiColors.CyanGlow)
@@ -210,6 +210,16 @@ fun PrivacyAndPermissionsScreen(vm: SamiViewModel) {
     val hasNotif = remember(refreshTick) {
         Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     }
+    val hasCall = remember(refreshTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+    }
+    val hasContacts = remember(refreshTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+    }
+    val hasSms = remember(refreshTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+    }
     val canAccessibility = remember(refreshTick) { SamiAccessibilityService.instance != null }
     val canNotificationRead by SamiNotificationListener.isConnected.collectAsState()
     val canWriteSettings = remember(refreshTick) { Settings.System.canWrite(context) }
@@ -226,22 +236,27 @@ fun PrivacyAndPermissionsScreen(vm: SamiViewModel) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("পূর্ণ সিস্টেম কন্ট্রোল ও অনুমতি", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SamiColors.TextPrimary)
+        Text("পূর্ণ সিস্টেম কন্ট্রোল ও অটো-অনুমতি", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = SamiColors.TextPrimary)
         Text(
-            "Redmi 15 (Android 16 / HyperOS 3)-এ পুরো ফোন নিয়ন্ত্রণের জন্য নিচের অনুমতিগুলো চালু করুন:",
+            "একবার এই অনুমতিগুলো চালু করে দিলে সামি কোনো প্রশ্ন ছাড়াই কল, এসএমএস, হোয়াটসঅ্যাপ, মেসেঞ্জার, ফেসবুক ও সিস্টেম নিয়ন্ত্রণ সরাসরি করবে:",
             color = SamiColors.TextMuted,
             fontSize = 12.sp
         )
 
+        val allRuntimeGranted = hasMic && hasCam && hasNotif && hasCall && hasContacts && hasSms
         PermissionActionCard(
-            title = "১. মাইক্রোফোন, ক্যামেরা ও বিজ্ঞপ্তি (ভয়েস + ক্যামেরা প্রহরা)",
-            status = if (hasMic && hasCam && hasNotif) "সবগুলো চালু আছে ✓" else "অনুমতি প্রয়োজন",
-            isGranted = hasMic && hasCam && hasNotif,
-            buttonLabel = "মাইক্রোফোন, ক্যামেরা ও বিজ্ঞপ্তির অনুমতি দিন",
+            title = "১. মাইক্রোফোন, সরাসরি কল, কন্টাক্ট, SMS, ক্যামেরা ও বিজ্ঞপ্তি",
+            status = if (allRuntimeGranted) "সবগুলো চালু আছে ✓" else "অনুমতি প্রয়োজন (১-ট্যাপে সব দিন)",
+            isGranted = allRuntimeGranted,
+            buttonLabel = "সব অটো-অনুমতি একসাথে দিন",
             onClick = {
                 val perms = buildList {
                     add(Manifest.permission.RECORD_AUDIO)
                     add(Manifest.permission.CAMERA)
+                    add(Manifest.permission.CALL_PHONE)
+                    add(Manifest.permission.READ_CONTACTS)
+                    add(Manifest.permission.SEND_SMS)
+                    add(Manifest.permission.READ_SMS)
                     if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
                 }.toTypedArray()
                 permLauncher.launch(perms)
@@ -249,7 +264,7 @@ fun PrivacyAndPermissionsScreen(vm: SamiViewModel) {
         )
 
         PermissionActionCard(
-            title = "২. Accessibility Service (স্ক্রিন লক, ব্যাক, ট্যাপ, স্ক্রিনশট, অ্যালার্ম)",
+            title = "২. Accessibility Service (WhatsApp/Messenger/FB অটো-সেন্ড, লক, অ্যালার্ম, স্ক্রিন)",
             status = if (canAccessibility) "চালু আছে ✓" else "বন্ধ আছে",
             isGranted = canAccessibility,
             buttonLabel = "Accessibility সেটিংস খুলুন",

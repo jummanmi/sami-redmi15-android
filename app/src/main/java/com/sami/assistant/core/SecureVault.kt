@@ -92,6 +92,7 @@ class SecureVault(context: Context) {
         const val KEY_SCREEN_READ_CONSENT = "screen_read_consent"
         const val KEY_TTS_SPEECH_RATE = "tts_speech_rate"
         const val KEY_TTS_ENABLED = "tts_enabled"
+        const val KEY_FAST_VOICE_MODE = "fast_voice_mode"
         const val KEY_VOICE_PROFILE = "voice_profile"
         const val KEY_PHONE_TTS_VOICE = "phone_tts_voice_name"
         const val KEY_PERSONA = "assistant_persona"

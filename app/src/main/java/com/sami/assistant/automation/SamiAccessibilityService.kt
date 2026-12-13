@@ -79,6 +79,59 @@ class SamiAccessibilityService : AccessibilityService() {
         return false
     }
 
+    fun clickNodeByViewIdOrLabel(
+        idFragments: List<String>,
+        labelFragments: List<String>
+    ): Boolean {
+        val root = rootInActiveWindow ?: return false
+        for (idFrag in idFragments) {
+            if (findNodeByViewId(root, idFrag)) return true
+        }
+        for (label in labelFragments) {
+            if (clickNodeByText(label)) return true
+        }
+        return false
+    }
+
+    private fun findNodeByViewId(node: AccessibilityNodeInfo, idFragment: String): Boolean {
+        val viewId = node.viewIdResourceName?.lowercase().orEmpty()
+        if (viewId.isNotBlank() && viewId.contains(idFragment.lowercase())) {
+            if (clickNearestClickable(node)) return true
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            if (findNodeByViewId(child, idFragment)) return true
+        }
+        return false
+    }
+
+    fun clickMatchingListRow(query: String): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val cleaned = ContactResolver.normalizeBengaliSuffix(query)
+        val phonetic = ContactResolver.toLatinPhonetic(cleaned).replace(" ", "")
+        return findMatchingRow(root, cleaned.lowercase(), phonetic)
+    }
+
+    private fun findMatchingRow(node: AccessibilityNodeInfo, queryLower: String, phonetic: String): Boolean {
+        val nodeText = node.text?.toString().orEmpty()
+        val nodeDesc = node.contentDescription?.toString().orEmpty()
+        val combined = "$nodeText $nodeDesc".trim()
+        if (combined.isNotBlank() && !node.isEditable) {
+            val lower = combined.lowercase()
+            val rowPhonetic = ContactResolver.toLatinPhonetic(combined).replace(" ", "")
+            val matched = (queryLower.isNotBlank() && lower.contains(queryLower)) ||
+                (phonetic.length >= 2 && rowPhonetic.contains(phonetic))
+            if (matched && clickNearestClickable(node)) {
+                return true
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            if (findMatchingRow(child, queryLower, phonetic)) return true
+        }
+        return false
+    }
+
     fun clickNodeByText(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val matches = root.findAccessibilityNodeInfosByText(text)
@@ -140,9 +193,10 @@ class SamiAccessibilityService : AccessibilityService() {
 
     fun setTextOnFocusedInput(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
             ?: findFirstEditableNode(root)?.also {
                 it.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                it.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             }
             ?: return false
         val args = Bundle().apply {

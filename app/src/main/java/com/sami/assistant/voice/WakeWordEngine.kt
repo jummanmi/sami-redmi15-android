@@ -76,7 +76,7 @@ class SpeechRecognizerWakeEngine(private val context: Context) : WakeWordEngine 
         paused = false
         latestPartial = ""
         mainHandler.removeCallbacksAndMessages(null)
-        mainHandler.postDelayed({ initAndListen() }, 450L)
+        mainHandler.postDelayed({ initAndListen() }, 200L)
     }
 
     private fun destroyRecognizer() {
@@ -182,7 +182,7 @@ class SpeechRecognizerWakeEngine(private val context: Context) : WakeWordEngine 
                 latestPartial = ""
                 val dispatched = processTranscript(best)
                 if (!dispatched && running && !paused) {
-                    restartDelayed(420L)
+                    restartDelayed(180L)
                 }
             }
 
@@ -228,9 +228,9 @@ class SpeechRecognizerWakeEngine(private val context: Context) : WakeWordEngine 
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 900L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 950L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 450L)
         }
         armWatchdog()
         runCatching {

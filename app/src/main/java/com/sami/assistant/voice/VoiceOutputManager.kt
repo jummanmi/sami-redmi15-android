@@ -40,13 +40,17 @@ class VoiceOutputManager(
     var speechRate: Float = 1.0f
     var voiceProfile: String = "Kore"
     var preferredPhoneVoiceName: String = ""
+    var fastVoiceMode: Boolean = true
     var activeEngineSummary: String = "ফোনের বাংলা কণ্ঠ ইঞ্জিন"
         private set
     var onVoicesReady: ((List<String>) -> Unit)? = null
 
+    @Volatile
+    private var ttsQuotaCooldownUntilMs: Long = 0L
+
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .build()
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -170,7 +174,12 @@ class VoiceOutputManager(
         }
     }
 
-    fun speak(text: String, onStart: () -> Unit = {}, onDone: () -> Unit = {}) {
+    fun speak(
+        text: String,
+        onStart: () -> Unit = {},
+        onDone: () -> Unit = {},
+        preferNeural: Boolean = false
+    ) {
         if (text.isBlank()) {
             mainHandler.post { onDone() }
             return
@@ -179,7 +188,11 @@ class VoiceOutputManager(
         stopPlaybackOnly()
 
         val apiKey = apiKeyProvider().replace(Regex("\\s+"), "").trim()
-        if (apiKey.isNotBlank()) {
+        val nowMs = System.currentTimeMillis()
+        val inQuotaCooldown = nowMs < ttsQuotaCooldownUntilMs
+        val skipNetworkForSpeed = fastVoiceMode && !preferNeural && text.length <= 80
+
+        if (apiKey.isNotBlank() && !inQuotaCooldown && !skipNetworkForSpeed) {
             activeNeuralJob = scope.launch {
                 val ttsRes = fetchGeminiTtsAudio(apiKey, text, voiceProfile)
                 if (ttsRes.pcmBytes != null && ttsRes.pcmBytes.isNotEmpty()) {
@@ -330,18 +343,22 @@ class VoiceOutputManager(
                 .post(payload.toRequestBody("application/json".toMediaType()))
                 .build()
 
-            var abortAuth = false
+            var abortImmediate = false
             val attemptResult: TtsAudioResult? = try {
                 httpClient.newCall(request).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         lastErr = when (resp.code) {
-                            429 -> "AI TTS কোটা পূর্ণ (429)"
-                            401, 403 -> "API Key ভয়েস অনুমতি নেই"
+                            429 -> {
+                                ttsQuotaCooldownUntilMs = System.currentTimeMillis() + 30 * 60_000L
+                                abortImmediate = true
+                                "AI TTS কোটা পূর্ণ (429)"
+                            }
+                            401, 403 -> {
+                                abortImmediate = true
+                                "API Key ভয়েস অনুমতি নেই"
+                            }
                             else -> "AI TTS HTTP ${resp.code}"
-                        }
-                        if (resp.code == 401 || resp.code == 403) {
-                            abortAuth = true
                         }
                         return@use null
                     }
@@ -367,7 +384,7 @@ class VoiceOutputManager(
                 null
             }
             if (attemptResult != null) return attemptResult
-            if (abortAuth) return TtsAudioResult(null, errorReason = lastErr)
+            if (abortImmediate) return TtsAudioResult(null, errorReason = lastErr)
         }
         return TtsAudioResult(null, errorReason = lastErr)
     }

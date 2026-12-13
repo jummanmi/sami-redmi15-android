@@ -109,7 +109,7 @@ class SamiVoiceService : Service() {
             onWakeWordDetected = {
                 wakeWordEngine.pause()
                 voiceOutput.speak(
-                    text = "জি স্যার, বলুন। আমি শুনছি।",
+                    text = "শুনছি স্যার, বলুন কী করতে হবে।",
                     onDone = { resumeIfAllowed() }
                 )
             },
@@ -142,7 +142,7 @@ class SamiVoiceService : Service() {
                 val memoryEnabled = app.vault.getBoolean(SecureVault.KEY_MEMORY_ENABLED, true)
                 val activePersona = app.vault.getString(SecureVault.KEY_PERSONA, "stonic").ifBlank { "stonic" }
                 val reply = agentEngine.handleUserInput(transcript, memoryEnabled, activePersona)
-                    .ifBlank { "জি স্যার, কাজটি সম্পন্ন হয়েছে।" }
+                    .ifBlank { "স্যার, কমান্ডটির ফলাফল স্পষ্ট পাওয়া যায়নি—আরেকবার পরিষ্কার বলুন।" }
                 app.database.conversationDao().insert(
                     ConversationEntity(role = "SAMI", text = reply, viaVoice = true)
                 )

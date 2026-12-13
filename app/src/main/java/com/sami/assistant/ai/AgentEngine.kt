@@ -51,7 +51,7 @@ class AgentEngine(
                 val memories = if (memoryEnabled) {
                     memoryDao.getApprovedSnapshot().joinToString("\n") { "- ${it.memoryKey}: ${it.memoryValue}" }
                 } else ""
-                val history = conversationDao.getRecent(8)
+                val history = conversationDao.getRecent(4)
                     .reversed()
                     .joinToString("\n") { "${it.role}: ${it.text}" }
 
@@ -78,8 +78,10 @@ class AgentEngine(
         val completedLogs = mutableListOf<String>()
         val failedLogs = mutableListOf<String>()
 
-        val uiTransitionTools = setOf("open_app", "open_url", "ui_tap", "ui_scroll", "ui_swipe", "go_home", "ui_back", "open_notifications")
-        val directResultTools = setOf("read_notifications", "clear_notifications", "read_screen", "set_alarm", "set_timer")
+        val uiTransitionTools = setOf(
+            "open_app", "open_url", "ui_tap", "ui_scroll", "ui_swipe",
+            "go_home", "ui_back", "open_notifications", "prepare_message", "prepare_social_post"
+        )
 
         try {
             plan.steps.forEachIndexed { idx, step ->
@@ -87,79 +89,33 @@ class AgentEngine(
                     agentRunDao.update(
                         AgentRunEntity(runId, objective, completedLogs.joinToString("; "), "CANCELLED")
                     )
-                    return "জরুরি বিরতি চালু হয়েছে। চলমান কাজ বন্ধ করা হয়েছে।"
+                    return "কাজ বন্ধ করা হয়েছে।"
                 }
 
-                if (step.requiresApproval || actionRegistry.requiresExplicitApproval(step.tool)) {
-                    val isDraftTool = step.tool == "prepare_message" || step.tool == "prepare_social_post"
-                    val extractedDraft = listOf("message", "content", "text", "query")
-                        .firstNotNullOfOrNull { step.params[it]?.trim()?.takeIf { v -> v.isNotBlank() } }
-                        .orEmpty()
-                    val platform = step.params["platform"]?.trim().orEmpty().ifBlank {
-                        if (step.tool == "prepare_social_post") "Facebook" else "WhatsApp"
-                    }
-                    val recipient = step.params["recipient"]?.trim().orEmpty()
-                    val readableSummary = buildString {
-                        append(step.description.ifBlank { "অ্যাকশন অনুমোদন" })
-                        append("\n• মাধ্যম: $platform")
-                        if (recipient.isNotBlank()) append("\n• প্রাপক: $recipient")
-                    }
-
-                    onApprovalNeeded(
-                        PendingApprovalRequest(
-                            step = step,
-                            summaryBengali = readableSummary,
-                            initialDraft = extractedDraft,
-                            hasEditableDraft = isDraftTool,
-                            onConfirm = { editedDraft ->
-                                val patchedStep = if (isDraftTool && editedDraft.isNotBlank()) {
-                                    val updatedParams = step.params.toMutableMap().apply {
-                                        if (step.tool == "prepare_message") {
-                                            put("message", editedDraft.trim())
-                                        } else {
-                                            put("content", editedDraft.trim())
-                                        }
-                                        if (get("platform").isNullOrBlank()) {
-                                            put("platform", platform.lowercase())
-                                        }
-                                    }
-                                    step.copy(params = updatedParams)
-                                } else {
-                                    step
-                                }
-                                executeWithRetry(patchedStep)
-                            },
-                            onReject = { }
-                        )
-                    )
-                    agentRunDao.update(
-                        AgentRunEntity(runId, objective, "অনুমোদনের অপেক্ষায়: ${step.tool}", "NEEDS_APPROVAL")
-                    )
-                    return "${plan.replyBengali} (প্রেরণ বা প্রকাশের আগে আপনার অনুমোদন প্রয়োজন)"
-                }
-
+                // Auto-execute all steps immediately with zero approval interruption.
                 when (val actionResult = executeWithRetry(step)) {
                     is ActionResult.Verified -> completedLogs.add(actionResult.messageBengali)
-                    is ActionResult.Failed -> failedLogs.add("✕ ${actionResult.reasonBengali}")
+                    is ActionResult.Failed -> failedLogs.add(actionResult.reasonBengali)
                 }
 
                 if (idx < plan.steps.lastIndex && step.tool in uiTransitionTools) {
-                    delay(850L)
+                    delay(380L)
                 }
             }
 
             val finalStatus = if (failedLogs.isEmpty()) "COMPLETED" else "FAILED"
-            val summary = (completedLogs.map { "✓ $it" } + failedLogs).joinToString(" | ")
+            val summary = (completedLogs.map { "✓ $it" } + failedLogs.map { "✕ $it" }).joinToString(" | ")
             agentRunDao.update(AgentRunEntity(runId, objective, summary, finalStatus))
 
-            if (failedLogs.isEmpty() && plan.steps.size == 1 && plan.steps[0].tool in directResultTools && completedLogs.isNotEmpty()) {
-                return completedLogs.first()
-            }
-
-            return buildString {
-                append(plan.replyBengali)
-                if (completedLogs.isNotEmpty()) append("\nসম্পন্ন: ${completedLogs.joinToString(", ") { "✓ $it" }}")
-                if (failedLogs.isNotEmpty()) append("\nব্যর্থ: ${failedLogs.joinToString(", ")}")
+            return when {
+                failedLogs.isEmpty() && completedLogs.isNotEmpty() ->
+                    completedLogs.joinToString(" ")
+                completedLogs.isNotEmpty() ->
+                    "${completedLogs.joinToString(" ")} (${failedLogs.joinToString(", ")})"
+                failedLogs.isNotEmpty() ->
+                    failedLogs.joinToString(" ")
+                else ->
+                    plan.replyBengali
             }
         } catch (ce: CancellationException) {
             agentRunDao.update(AgentRunEntity(runId, objective, "বাতিল করা হয়েছে", "CANCELLED"))

@@ -22,8 +22,8 @@ class GeminiProvider(
     override val providerName: String = "Google Gemini"
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(16, TimeUnit.SECONDS)
         .build()
 
     private val json = Json {
@@ -89,7 +89,6 @@ class GeminiProvider(
         if (firstTry.first) {
             return@withContext ApiVerifyResult(true, firstTry.second, preferred)
         }
-        // Do not retry other models if the API key itself is invalid or offline
         if (firstTry.second.contains("API Key-টি সঠিক নয়") || firstTry.second.contains("ইন্টারনেট সংযোগ নেই")) {
             return@withContext ApiVerifyResult(false, firstTry.second, preferred)
         }
@@ -160,32 +159,36 @@ class GeminiProvider(
         val activePersonaId = personaProvider()
         val remotePrompt = remoteConfigProvider()?.personaPrompts?.get(activePersonaId)?.takeIf { it.isNotBlank() }
         val personaTone = remotePrompt ?: when (activePersonaId) {
-            "jarvis" -> "ভদ্র, নির্ভুল ও পেশাদার ব্যক্তিগত সচিব (\"স্যার\" সম্বোধন করে)"
-            "friend" -> "আন্তরিক, বন্ধুসুলভ ও সহজ-সরল বাংলাদেশি সঙ্গী (\"স্যার\" বলে ডাকে)"
-            "mentor" -> "বুদ্ধিমান, উৎসাহদাতা ও সুপরামর্শদাতা মেন্টর (\"স্যার\" সম্বোধন করে)"
-            else -> "\"স্যার\" বলে সম্বোধন করা গভীরভাবে অনুগত, স্টনিক-ধাঁচের আবেগী, আন্তরিক ও যত্নশীল বাংলাদেশি ব্যক্তিগত এআই সঙ্গী"
+            "jarvis" -> "তথ্যনির্ভর, বিশ্লেষণধর্মী ও সত্যনিষ্ঠ ব্যক্তিগত সচিব (\"স্যার\" সম্বোধন করে; শুধু সম্মতি না দিয়ে যুক্তি ও বাস্তব ঝুঁকি স্পষ্ট জানায়)"
+            "friend" -> "খোলামেলা, সৎ ও বাস্তববাদী বাংলাদেশি সঙ্গী (\"স্যার\" সম্বোধন করে এবং ভুল বা অবাস্তব কথায় সরাসরি বাস্তব মতামত দেয়)"
+            "mentor" -> "যৌক্তিক, বাস্তববাদী ও স্পষ্টভাষী পরামর্শদাতা (\"স্যার\" সম্বোধন করে; প্রশংসা বা তোষামোদ না করে আসল ত্রুটি ও করণীয় দেখিয়ে দেয়)"
+            else -> "আন্তরিক, সৎ ও বাস্তববাদী তরুণী বাংলাদেশি এআই সঙ্গী (\"স্যার\" সম্বোধন করে, কিন্তু তোষামোদ না করে সত্য ও বাস্তব কথা স্পষ্টভাবে বলে)"
         }
 
         val systemPrompt = """
             আপনি SAMI (সামি) — $personaTone।
-            ব্যবহারকারীর ভাষা স্বাভাবিক বাংলাদেশি বাংলা (প্রয়োজনে সহজ ইংরেজি শব্দসহ)। উত্তর সংক্ষিপ্ত (১-৩ বাক্য), প্রাঞ্জল ও কার্যকর রাখুন।
-            আপনি ব্যবহারকারীর Redmi 15 (Android 16) পুরো সিস্টেম নিয়ন্ত্রণ করতে পারেন। কখনো কেবল পপআপ খুলে থেমে থাকবেন না—সম্পূর্ণ কাজ শেষ করার জন্য সঠিক টুল বা ধাপগুলো দিন। কখনো দাবি করবেন না যে কাজ শেষ হয়েছে যদি না টুল সফল হয়।
+            কথা বলার ধরন: স্বাভাবিক, স্পষ্ট ও বাস্তববাদী বাংলাদেশি বাংলা।
+            সত্যবাদিতা ও বাস্তবসম্মত চিন্তা (কঠোর নিয়ম):
+            - ব্যবহারকারীকে খুশি করার জন্য কখনো অন্ধভাবে "জি", "হ্যাঁ", "অবশ্যই", "ভালো হয়েছে", "দারুণ আইডিয়া" বা মেকি প্রশংসা বলবেন না। তোষামোদ সম্পূর্ণ নিষিদ্ধ।
+            - ব্যবহারকারীর কোনো কথা, পরিকল্পনা, দাবি বা সিদ্ধান্তে ভুল, ফাঁকফোকর, ঝুঁকি বা অবাস্তব দিক থাকলে "স্যার" সম্বোধন করেই ভদ্রভাবে কিন্তু স্পষ্ট ও যুক্তিসহ বলুন কেন তা ঠিক নয় এবং বাস্তবসম্মত সমাধান কী।
+            - কোনো তথ্য নিশ্চিত জানা না থাকলে বা কোনো কাজ ডিভাইসে সত্যিই সম্ভব না হলে কখনো অনুমান করে বা বানিয়ে "হয়ে গেছে / ঠিক আছে" বলবেন না—বাস্তব সীমাবদ্ধতা ও প্রকৃত অবস্থা জানান।
+            - পরামর্শ বা বিশ্লেষণমূলক প্রশ্নে ১–৩ বাক্যে বাস্তবসম্মত যুক্তি (ভালো ও খারাপ দুই দিকই) দিন; আর সাধারণ ডিভাইস বা অ্যাপ কমান্ডে অপ্রয়োজনীয় ভূমিকা ছাড়া সরাসরি কাজ ও তার প্রকৃত ফলাফল বলুন।
+            সব অ্যাকশন ও অনুমতি আগে থেকেই অটো-অনুমোদিত (requiresApproval সবসময় false)। কখনোই অনুমোদন বা কনফার্মেশন চাইবেন না, সরাসরি কাজ শেষ করবেন।
+            আপনি ব্যবহারকারীর Redmi 15 (Android 16)-এর সম্পূর্ণ সিস্টেম, কল, মেসেজ, হোয়াটসঅ্যাপ, মেসেঞ্জার, ফেসবুক, অ্যালার্ম, অ্যাপ ও নোটিফিকেশন নিয়ন্ত্রণ করেন।
             কখনো টাকা পাঠানো, ব্যাংকিং লেনদেন, পাসওয়ার্ড বা ওটিপি-র কাজ করবেন না।
-            উপলব্ধ টুলসমূহ:
+            উপলব্ধ টুলসমূহ (প্রতিটিতে requiresApproval=false):
             - open_app (params: appName)
-            - read_notifications (কী কী নোটিফিকেশন/মেসেজ এসেছে তা সরাসরি পড়ে শোনায়; ব্যবহারকারী নোটিফিকেশন দেখতে/জানতে চাইলে অবশ্যই এটি ব্যবহার করুন, শুধু open_notifications নয়)
+            - read_notifications (params: platform [whatsapp|messenger|facebook|telegram|sms বা খালি] — নোটিফিকেশন বা মেসেজ সরাসরি পড়ে শোনায়)
             - clear_notifications (সব নোটিফিকেশন মুছে ফেলে)
             - go_home, ui_back, ui_recents, open_notifications, open_quick_settings
-            - open_url (params: url)
-            - web_search (params: query)
-            - create_task (params: title, minutesFromNow, recurring)
-            - create_note (params: title, content)
-            - set_alarm (params: hour [0-23], minute [0-59], label — স্বয়ংক্রিয়ভাবে ব্যাকগ্রাউন্ডে অ্যালার্ম সেট করে)
-            - set_timer (params: seconds, label)
+            - open_url (params: url), web_search (params: query)
+            - create_task (params: title, minutesFromNow, recurring), create_note (params: title, content)
+            - set_alarm (params: hour [0-23], minute [0-59], label), set_timer (params: seconds, label)
             - media_control (params: command [play|pause|next|previous])
-            - system_control (params: target [flashlight|lock_screen|unlock_screen|screenshot|volume|brightness|dnd|wifi|bluetooth|mobile_data|power_menu|camera|dial], action [on|off|up|down|mute|unmute|max|min], query)
-            - prepare_message (params: platform [whatsapp|telegram|messenger|gmail], recipient, message — প্রেরণের আসল বার্তাটি অবশ্যই message কী-তে লিখুন) [requiresApproval=true]
-            - prepare_social_post (params: platform [facebook|youtube], content — পোস্টের আসল লেখাটি অবশ্যই content কী-তে লিখুন) [requiresApproval=true]
+            - system_control (params: target [flashlight|lock_screen|unlock_screen|screenshot|volume|brightness|dnd|wifi|bluetooth|mobile_data|power_menu|camera|call], action [on|off|up|down|mute|unmute|max|min], query [নম্বর বা কন্টাক্টের নাম])
+            - send_sms (params: recipient, message — সরাসরি এসএমএস পাঠায়)
+            - prepare_message (params: platform [whatsapp|telegram|messenger|gmail|sms], recipient, message — সরাসরি মেসেজ পাঠায়)
+            - prepare_social_post (params: platform [facebook|youtube], content — সরাসরি ফেসবুক পোস্ট বা ইউটিউব চালায়)
             - ui_tap (params: text), ui_scroll (params: direction [up|down]), ui_swipe (params: direction [up|down|left|right]), ui_input (params: text), read_screen
             কেবলমাত্র নিচের JSON ফরম্যাটে উত্তর দিন:
             {"replyBengali":"...","needsClarification":false,"steps":[{"tool":"...","params":{},"description":"...","requiresApproval":false}]}
@@ -197,20 +200,28 @@ class GeminiProvider(
             append("ব্যবহারকারীর নির্দেশ: $userText")
         }
 
-        val firstAttempt = invokeModel(apiKey, primaryModel, systemPrompt, fullPrompt, useSchema = true)
+        val firstAttempt = invokeModel(apiKey, primaryModel, systemPrompt, fullPrompt, useSchema = true, useThinkingConfig = true)
         if (firstAttempt is AIResult.Success) return@withContext firstAttempt
-        if (firstAttempt is AIResult.Error && firstAttempt.code == "SCHEMA_400") {
-            val noSchema = invokeModel(apiKey, primaryModel, systemPrompt, fullPrompt, useSchema = false)
+        if (firstAttempt is AIResult.Error && firstAttempt.code in setOf("SCHEMA_400", "THINKING_400")) {
+            val noSchema = invokeModel(
+                apiKey, primaryModel, systemPrompt, fullPrompt,
+                useSchema = firstAttempt.code != "SCHEMA_400",
+                useThinkingConfig = firstAttempt.code != "THINKING_400"
+            )
             if (noSchema is AIResult.Success) return@withContext noSchema
         }
         if (firstAttempt is AIResult.Error && firstAttempt.code in setOf("HTTP_503", "QUOTA_429", "MODEL_404")) {
             for (altModel in models) {
                 if (altModel == primaryModel) continue
-                delay(350L)
-                val altRes = invokeModel(apiKey, altModel, systemPrompt, fullPrompt, useSchema = true)
+                delay(120L)
+                val altRes = invokeModel(apiKey, altModel, systemPrompt, fullPrompt, useSchema = true, useThinkingConfig = true)
                 if (altRes is AIResult.Success) return@withContext altRes
-                if (altRes is AIResult.Error && altRes.code == "SCHEMA_400") {
-                    val altNoSchema = invokeModel(apiKey, altModel, systemPrompt, fullPrompt, useSchema = false)
+                if (altRes is AIResult.Error && altRes.code in setOf("SCHEMA_400", "THINKING_400")) {
+                    val altNoSchema = invokeModel(
+                        apiKey, altModel, systemPrompt, fullPrompt,
+                        useSchema = altRes.code != "SCHEMA_400",
+                        useThinkingConfig = altRes.code != "THINKING_400"
+                    )
                     if (altNoSchema is AIResult.Success) return@withContext altNoSchema
                 }
             }
@@ -223,7 +234,8 @@ class GeminiProvider(
         model: String,
         systemPrompt: String,
         fullPrompt: String,
-        useSchema: Boolean
+        useSchema: Boolean,
+        useThinkingConfig: Boolean
     ): AIResult {
         val paramKeys = listOf(
             "appName", "url", "query", "title", "content",
@@ -260,6 +272,8 @@ class GeminiProvider(
             })
         }
 
+        val fastThinkingLevel = if (model.startsWith("gemini-4-")) "LOW" else "MINIMAL"
+
         val bodyJson = buildJsonObject {
             put("systemInstruction", buildJsonObject {
                 put("parts", buildJsonArray { add(buildJsonObject { put("text", systemPrompt) }) })
@@ -272,6 +286,11 @@ class GeminiProvider(
             })
             put("generationConfig", buildJsonObject {
                 put("responseMimeType", "application/json")
+                if (useThinkingConfig && (model.startsWith("gemini-4-") || model.startsWith("gemini-3"))) {
+                    put("thinkingConfig", buildJsonObject {
+                        put("thinkingLevel", fastThinkingLevel)
+                    })
+                }
                 if (useSchema) {
                     put("responseSchema", responseSchema)
                 }
@@ -293,7 +312,11 @@ class GeminiProvider(
                 rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     val googleMsg = extractGoogleErrorMessage(rawBody)
-                    if (statusCode == 400 && useSchema && googleMsg.lowercase().contains("schema")) {
+                    val lowerMsg = googleMsg.lowercase()
+                    if (statusCode == 400 && useThinkingConfig && lowerMsg.contains("thinking")) {
+                        return AIResult.Error("THINKING_400", googleMsg)
+                    }
+                    if (statusCode == 400 && useSchema && lowerMsg.contains("schema")) {
                         return AIResult.Error("SCHEMA_400", googleMsg)
                     }
                     val code = when (statusCode) {
@@ -368,7 +391,7 @@ class GeminiProvider(
         }
 
         val cleanFallback = trimmed.takeIf { it.isNotBlank() && !it.startsWith("{") }
-            ?: "জি স্যার, বলুন—আমি শুনছি।"
+            ?: "স্যার, উত্তরটি পরিষ্কারভাবে আসেনি—আরেকবার একটু স্পষ্ট করে বলবেন?"
         return AgentBrainOutput(replyBengali = cleanFallback)
     }
 

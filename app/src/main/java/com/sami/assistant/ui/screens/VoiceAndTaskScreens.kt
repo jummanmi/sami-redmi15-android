@@ -39,6 +39,7 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
     val bgError by vm.backgroundServiceError.collectAsState()
     val handsFree by vm.handsFreeEnabled.collectAsState()
     val ttsEnabled by vm.ttsEnabled.collectAsState()
+    val fastVoiceMode by vm.fastVoiceMode.collectAsState()
     val voiceProfile by vm.voiceProfile.collectAsState()
     val persona by vm.persona.collectAsState()
     val activeEngine by vm.activeVoiceEngine.collectAsState()
@@ -162,6 +163,28 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
             Switch(checked = ttsEnabled, onCheckedChange = { vm.setTtsEnabled(it) })
         }
 
+        // Ultra-fast instant voice toggle
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(SamiColors.DarkNavy)
+                .border(1.dp, SamiColors.BorderNavy, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("তাৎক্ষণিক দ্রুত কণ্ঠ (জিরো-ল্যাগ)", color = SamiColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = if (fastVoiceMode) "চালু ✓ (কমান্ডের উত্তর অপেক্ষা ছাড়াই তৎক্ষণাৎ শোনাবে)" else "বন্ধ (সর্বদা AI সার্ভার থেকে ভয়েস)",
+                    color = if (fastVoiceMode) SamiColors.SuccessGreen else SamiColors.TextMuted,
+                    fontSize = 12.sp
+                )
+            }
+            Switch(checked = fastVoiceMode, onCheckedChange = { vm.setFastVoiceMode(it) })
+        }
+
         // Personality & Voice Selector with immediate audible sample preview
         Column(
             modifier = Modifier
@@ -175,7 +198,7 @@ fun VoiceAssistantScreen(vm: SamiViewModel) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("পার্সোনালিটি ও কণ্ঠস্বর", color = SamiColors.TextPrimary, fontWeight = FontWeight.SemiBold)
                 OutlinedButton(
-                    onClick = { vm.replaySpeech("আসসালামু আলাইকুম, স্যার! আমি সামি। আপনার সব কাজে সাহায্য করতে প্রস্তুত আছি।") },
+                    onClick = { vm.replaySpeech("আসসালামু আলাইকুম, স্যার! আমি সামি। আপনার সব কাজে সাহায্য করতে প্রস্তুত আছি।", preferNeural = true) },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Icon(Icons.Default.VolumeUp, contentDescription = null, modifier = Modifier.size(15.dp))
