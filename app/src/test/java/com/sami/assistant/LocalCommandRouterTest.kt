@@ -2,6 +2,7 @@ package com.sami.assistant
 
 import com.sami.assistant.ai.LocalCommandRouter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,7 +55,7 @@ class LocalCommandRouterTest {
     @Test fun offlineSocialDraftReminderGreetingAndMathWorkWithoutApiKey() {
         val draft = LocalCommandRouter.route("হোয়াটসঅ্যাপে একটি শুভেচ্ছা বার্তার খসড়া তৈরি করো") as LocalCommandRouter.LocalMatch.Plan
         assertEquals("prepare_message", draft.output.steps.first().tool)
-        assertTrue(draft.output.steps.first().requiresApproval)
+        assertFalse(draft.output.steps.first().requiresApproval)
 
         val reminder = LocalCommandRouter.route("রিমাইন্ডার দাও সন্ধ্যায় ঔষধ খাওয়া") as LocalCommandRouter.LocalMatch.Plan
         assertEquals("create_task", reminder.output.steps.first().tool)
@@ -65,5 +66,19 @@ class LocalCommandRouterTest {
         val math = LocalCommandRouter.route("২৫ + ১৫ কত") as LocalCommandRouter.LocalMatch.DirectReply
         assertTrue(math.text.contains("৪০"))
         assertTrue(math.text.contains("স্যার"))
+    }
+
+    @Test fun zeroApprovalDirectCallWhatsappAndFacebookPostRouteCorrectly() {
+        val call = LocalCommandRouter.route("মিজানকে কল দাও") as LocalCommandRouter.LocalMatch.Plan
+        assertEquals("system_control", call.output.steps.first().tool)
+        assertEquals("call", call.output.steps.first().params["target"])
+        assertEquals("মিজান", call.output.steps.first().params["query"])
+        assertFalse(call.output.steps.first().requiresApproval)
+
+        val fbPost = LocalCommandRouter.route("ফেসবুকে পোস্ট করো শুভ সকাল") as LocalCommandRouter.LocalMatch.Plan
+        assertEquals("prepare_social_post", fbPost.output.steps.first().tool)
+        assertEquals("facebook", fbPost.output.steps.first().params["platform"])
+        assertEquals("শুভ সকাল", fbPost.output.steps.first().params["content"])
+        assertFalse(fbPost.output.steps.first().requiresApproval)
     }
 }

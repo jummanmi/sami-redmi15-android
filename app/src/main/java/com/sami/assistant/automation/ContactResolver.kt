@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
+import java.text.Normalizer
 
 object ContactResolver {
     data class ContactMatch(
@@ -25,7 +26,7 @@ object ContactResolver {
         'ত' to "t", 'থ' to "th", 'দ' to "d", 'ধ' to "dh", 'ন' to "n",
         'প' to "p", 'ফ' to "f", 'ব' to "b", 'ভ' to "bh", 'ম' to "m",
         'য' to "j", 'র' to "r", 'ল' to "l", 'শ' to "sh", 'ষ' to "sh", 'স' to "s", 'হ' to "h",
-        'ড়' to "r", 'ড়' to "r", 'ঢ়' to "rh", 'ঢ়' to "rh", 'য়' to "y", 'য়' to "y",
+        '\u09DC' to "r", '\u09DD' to "rh", '\u09DF' to "y",
         'ৎ' to "t", 'ং' to "ng", 'ঃ' to "h", 'ঁ' to "", '্' to ""
     )
 
@@ -49,8 +50,9 @@ object ContactResolver {
     }
 
     fun toLatinPhonetic(text: String): String {
+        val normalized = Normalizer.normalize(text.lowercase(), Normalizer.Form.NFC)
         val sb = StringBuilder()
-        for (ch in text.lowercase()) {
+        for (ch in normalized) {
             when {
                 ch in 'a'..'z' || ch in '0'..'9' -> sb.append(ch)
                 ch == ' ' -> sb.append(' ')
