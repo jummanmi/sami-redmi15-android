@@ -45,6 +45,7 @@ class SamiVoiceService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         app = application as SamiApplication
         wakeWordEngine = SpeechRecognizerWakeEngine(this)
         voiceOutput = VoiceOutputManager(
@@ -103,12 +104,13 @@ class SamiVoiceService : Service() {
 
         _serviceError.value = null
         _isListeningInBackground.value = true
+        pausedByForeground = false
         wakeWordEngine.start(
             onWakeWordDetected = {
                 wakeWordEngine.pause()
                 voiceOutput.speak(
                     text = "জি স্যার, বলুন। আমি শুনছি।",
-                    onDone = { wakeWordEngine.resume() }
+                    onDone = { resumeIfAllowed() }
                 )
             },
             onCommandTranscript = { transcript ->
@@ -120,6 +122,12 @@ class SamiVoiceService : Service() {
             }
         )
         return START_STICKY
+    }
+
+    private fun resumeIfAllowed() {
+        if (_isListeningInBackground.value && !pausedByForeground && !EmergencyStopController.halted.value) {
+            wakeWordEngine.resume()
+        }
     }
 
     private fun handleBackgroundCommand(transcript: String) {
@@ -134,17 +142,18 @@ class SamiVoiceService : Service() {
                 val memoryEnabled = app.vault.getBoolean(SecureVault.KEY_MEMORY_ENABLED, true)
                 val activePersona = app.vault.getString(SecureVault.KEY_PERSONA, "stonic").ifBlank { "stonic" }
                 val reply = agentEngine.handleUserInput(transcript, memoryEnabled, activePersona)
+                    .ifBlank { "জি স্যার, কাজটি সম্পন্ন হয়েছে।" }
                 app.database.conversationDao().insert(
                     ConversationEntity(role = "SAMI", text = reply, viaVoice = true)
                 )
                 voiceOutput.speak(
                     text = reply,
-                    onDone = { wakeWordEngine.resume() }
+                    onDone = { resumeIfAllowed() }
                 )
             } catch (_: Exception) {
                 voiceOutput.speak(
                     text = "দুঃখিত স্যার, ব্যাকগ্রাউন্ড কমান্ডটি চালাতে সমস্যা হয়েছে।",
-                    onDone = { wakeWordEngine.resume() }
+                    onDone = { resumeIfAllowed() }
                 )
             }
         }
@@ -152,6 +161,7 @@ class SamiVoiceService : Service() {
 
     private fun stopListeningAndSelf() {
         commandJob?.cancel()
+        pausedByForeground = false
         wakeWordEngine.stop()
         voiceOutput.stop()
         _isListeningInBackground.value = false
@@ -177,6 +187,8 @@ class SamiVoiceService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
+        pausedByForeground = false
         EmergencyStopController.unregisterListener(emergencyListener)
         commandJob?.cancel()
         serviceScope.cancel()
@@ -192,6 +204,12 @@ class SamiVoiceService : Service() {
         const val ACTION_STOP = "com.sami.assistant.STOP_VOICE_SERVICE"
         private const val NOTIF_ID = 1001
 
+        @Volatile
+        private var activeInstance: SamiVoiceService? = null
+
+        @Volatile
+        private var pausedByForeground: Boolean = false
+
         private val _isListeningInBackground = MutableStateFlow(false)
         val isListeningInBackground = _isListeningInBackground.asStateFlow()
 
@@ -200,5 +218,20 @@ class SamiVoiceService : Service() {
 
         private val _serviceError = MutableStateFlow<String?>(null)
         val serviceError = _serviceError.asStateFlow()
+
+        fun pauseForForegroundCapture(): Boolean {
+            val svc = activeInstance ?: return false
+            if (!_isListeningInBackground.value) return false
+            pausedByForeground = true
+            svc.wakeWordEngine.pause()
+            return true
+        }
+
+        fun resumeAfterForegroundCapture() {
+            val svc = activeInstance ?: return
+            if (!pausedByForeground) return
+            pausedByForeground = false
+            svc.resumeIfAllowed()
+        }
     }
 }

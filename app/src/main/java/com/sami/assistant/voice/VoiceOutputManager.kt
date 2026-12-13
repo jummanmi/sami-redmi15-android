@@ -215,25 +215,47 @@ class VoiceOutputManager(
         }
         tts.setPitch(pitchForProfile())
         tts.setSpeechRate(rateForProfile())
+
+        val utteranceId = UUID.randomUUID().toString()
+        var settled = false
+        var safetyRunnable: Runnable? = null
+        val finishOnce: () -> Unit = {
+            if (!settled) {
+                settled = true
+                safetyRunnable?.let { mainHandler.removeCallbacks(it) }
+                onDone()
+            }
+        }
+        val safeRate = rateForProfile().coerceAtLeast(0.7f)
+        val watchdogMs = (text.length * 160f / safeRate).toLong().coerceAtLeast(5000L)
+        safetyRunnable = Runnable { finishOnce() }
+        mainHandler.postDelayed(safetyRunnable, watchdogMs)
+
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {
-                mainHandler.post { onStart() }
+            override fun onStart(id: String?) {
+                if (id == utteranceId) {
+                    mainHandler.post { onStart() }
+                }
             }
 
-            override fun onDone(utteranceId: String?) {
-                mainHandler.post { onDone() }
+            override fun onDone(id: String?) {
+                if (id == utteranceId) {
+                    mainHandler.post { finishOnce() }
+                }
             }
 
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                mainHandler.post { onDone() }
+            override fun onError(id: String?) {
+                if (id == utteranceId) {
+                    mainHandler.post { finishOnce() }
+                }
             }
         })
         val res = runCatching {
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         }.getOrDefault(TextToSpeech.ERROR)
         if (res == TextToSpeech.ERROR) {
-            mainHandler.post { onDone() }
+            mainHandler.post { finishOnce() }
         }
     }
 
@@ -394,23 +416,25 @@ class VoiceOutputManager(
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(4096)
 
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
-            .setBufferSizeInBytes(minBuf)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
+        val track = runCatching {
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(minBuf)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+        }.getOrNull() ?: return
 
         activeTrack = track
         try {

@@ -34,6 +34,7 @@ import com.sami.assistant.data.TaskEntity
 import com.sami.assistant.voice.SamiVoiceService
 import com.sami.assistant.voice.VoiceOutputManager
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
@@ -205,12 +206,22 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     private var activeJob: Job? = null
+    private var autoRestartJob: Job? = null
+    private var voiceLaunchJob: Job? = null
     private var manualRecognizer: SpeechRecognizer? = null
+    private var recognizerSessionToken: Long = 0L
+    private var latestPartialTranscript: String = ""
+    private var consecutiveHardErrors: Int = 0
 
     private val emergencyListener: () -> Unit = {
         activeJob?.cancel()
+        autoRestartJob?.cancel()
+        voiceLaunchJob?.cancel()
+        recognizerSessionToken++
         voiceOutput.stop()
         runCatching { manualRecognizer?.cancel() }
+        runCatching { manualRecognizer?.destroy() }
+        manualRecognizer = null
         _status.value = "Sleeping"
         _pendingApproval.value = null
         _voiceNotice.value = "জরুরি বিরতি চালু হয়েছে।"
@@ -278,6 +289,7 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         val clean = text.trim()
         if (clean.isEmpty()) return
         _voiceNotice.value = null
+        autoRestartJob?.cancel()
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
             _status.value = "Thinking"
@@ -289,7 +301,7 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
             }
             db.conversationDao().insert(ConversationEntity(role = "SAMI", text = reply, viaVoice = viaVoice))
 
-            if (_ttsEnabled.value) {
+            if (_ttsEnabled.value && !EmergencyStopController.halted.value) {
                 _status.value = "Speaking"
                 voiceOutput.speak(
                     text = reply,
@@ -299,15 +311,27 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
                     },
                     onDone = {
                         _activeVoiceEngine.value = voiceOutput.activeEngineSummary
-                        if (_handsFreeEnabled.value && !EmergencyStopController.halted.value) {
-                            startManualVoiceCapture()
+                        _status.value = "Sleeping"
+                        if (_handsFreeEnabled.value &&
+                            !EmergencyStopController.halted.value &&
+                            _pendingApproval.value == null
+                        ) {
+                            scheduleAutoRestartListening(550L)
                         } else {
-                            _status.value = "Sleeping"
+                            SamiVoiceService.resumeAfterForegroundCapture()
                         }
                     }
                 )
             } else {
                 _status.value = "Sleeping"
+                if (_handsFreeEnabled.value &&
+                    !EmergencyStopController.halted.value &&
+                    _pendingApproval.value == null
+                ) {
+                    scheduleAutoRestartListening(450L)
+                } else {
+                    SamiVoiceService.resumeAfterForegroundCapture()
+                }
             }
         }
     }
@@ -327,7 +351,29 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun startManualVoiceCapture() {
+    private fun scheduleAutoRestartListening(delayMs: Long = 550L) {
+        autoRestartJob?.cancel()
+        if (!_handsFreeEnabled.value ||
+            EmergencyStopController.halted.value ||
+            _pendingApproval.value != null
+        ) {
+            SamiVoiceService.resumeAfterForegroundCapture()
+            return
+        }
+        autoRestartJob = viewModelScope.launch {
+            delay(delayMs)
+            if (_handsFreeEnabled.value &&
+                !EmergencyStopController.halted.value &&
+                _pendingApproval.value == null &&
+                _status.value != "Speaking" &&
+                _status.value != "Thinking"
+            ) {
+                startManualVoiceCapture(isAutoRestart = true)
+            }
+        }
+    }
+
+    fun startManualVoiceCapture(isAutoRestart: Boolean = false) {
         val hasMic = ContextCompat.checkSelfPermission(
             app,
             Manifest.permission.RECORD_AUDIO
@@ -345,39 +391,134 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        _voiceNotice.value = null
-        EmergencyStopController.reset()
+        autoRestartJob?.cancel()
+        voiceLaunchJob?.cancel()
+        if (!isAutoRestart) {
+            consecutiveHardErrors = 0
+            _voiceNotice.value = null
+            EmergencyStopController.reset()
+            voiceOutput.stop()
+        }
+
+        val sessionToken = ++recognizerSessionToken
+        latestPartialTranscript = ""
         _status.value = "Listening"
+
+        // Pause background wake engine cleanly so Google SpeechRecognizer never hits mic busy conflicts
+        val pausedBackground = SamiVoiceService.pauseForForegroundCapture()
+        val hadPrevRecognizer = manualRecognizer != null
+        runCatching { manualRecognizer?.cancel() }
         runCatching { manualRecognizer?.destroy() }
-        manualRecognizer = SpeechRecognizer.createSpeechRecognizer(app).apply {
-            setRecognitionListener(object : RecognitionListener {
+        manualRecognizer = null
+
+        val settleMs = if (pausedBackground || hadPrevRecognizer) 240L else 0L
+        voiceLaunchJob = viewModelScope.launch {
+            if (settleMs > 0L) delay(settleMs)
+            if (sessionToken != recognizerSessionToken) return@launch
+
+            val rec = runCatching { SpeechRecognizer.createSpeechRecognizer(app) }.getOrNull()
+            if (rec == null) {
+                _status.value = "Sleeping"
+                _voiceNotice.value = "মাইক্রোফোন রিকগনিশন চালু করা যায়নি। পুনরায় চেষ্টা করুন।"
+                SamiVoiceService.resumeAfterForegroundCapture()
+                return@launch
+            }
+
+            rec.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
+                    if (sessionToken != recognizerSessionToken) return
                     _status.value = "Listening"
                 }
+
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
-                override fun onPartialResults(partialResults: Bundle?) {}
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    if (sessionToken != recognizerSessionToken) return
+                    val partials = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                    val bestPartial = partials.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                    if (bestPartial.isNotBlank()) {
+                        latestPartialTranscript = bestPartial
+                    }
+                }
+
                 override fun onEvent(eventType: Int, params: Bundle?) {}
 
                 override fun onResults(results: Bundle?) {
-                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    if (sessionToken != recognizerSessionToken) return
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                    val spoken = matches.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                        .ifBlank { latestPartialTranscript }
+                    latestPartialTranscript = ""
                     if (spoken.isNotBlank()) {
+                        consecutiveHardErrors = 0
                         sendUserPrompt(spoken, viaVoice = true)
+                    } else if (_handsFreeEnabled.value && !EmergencyStopController.halted.value && _pendingApproval.value == null) {
+                        _status.value = "Sleeping"
+                        _voiceNotice.value = "আবার শুনছি স্যার, বলুন..."
+                        scheduleAutoRestartListening(600L)
                     } else {
                         _status.value = "Sleeping"
                         _voiceNotice.value = "কোনো কথা শনাক্ত হয়নি স্যার। মাইকে ট্যাপ করে আবার বলুন।"
+                        SamiVoiceService.resumeAfterForegroundCapture()
                     }
                 }
 
                 override fun onError(error: Int) {
+                    if (sessionToken != recognizerSessionToken) return
+
+                    // Recover spoken speech if Google SpeechRecognizer delivered clear partial Bengali before timeout
+                    if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+                        latestPartialTranscript.length >= 2
+                    ) {
+                        val recovered = latestPartialTranscript
+                        latestPartialTranscript = ""
+                        consecutiveHardErrors = 0
+                        sendUserPrompt(recovered, viaVoice = true)
+                        return
+                    }
+                    latestPartialTranscript = ""
+
+                    if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        _status.value = "Sleeping"
+                        _needsMicPermissionPrompt.value = true
+                        _voiceNotice.value = "মাইক্রোফোনের অনুমতি (Microphone Permission) প্রয়োজন।"
+                        SamiVoiceService.resumeAfterForegroundCapture()
+                        return
+                    }
+
+                    val isSilenceOrNoMatch = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    val isTransientBusy = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                        error == SpeechRecognizer.ERROR_CLIENT ||
+                        error == SpeechRecognizer.ERROR_AUDIO ||
+                        error == SpeechRecognizer.ERROR_NETWORK ||
+                        error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+
+                    if (_handsFreeEnabled.value &&
+                        !EmergencyStopController.halted.value &&
+                        _pendingApproval.value == null
+                    ) {
+                        if (isSilenceOrNoMatch) {
+                            consecutiveHardErrors = 0
+                            _status.value = "Sleeping"
+                            _voiceNotice.value = "অপেক্ষা করছি স্যার—আবার শুনছি..."
+                            scheduleAutoRestartListening(650L)
+                            return
+                        }
+                        if (isTransientBusy && consecutiveHardErrors < 5) {
+                            consecutiveHardErrors++
+                            _status.value = "Sleeping"
+                            _voiceNotice.value = "মাইক্রোফোন পুনঃসংযোগ হচ্ছে..."
+                            scheduleAutoRestartListening(1200L)
+                            return
+                        }
+                    }
+
                     _status.value = "Sleeping"
                     _voiceNotice.value = when (error) {
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                            _needsMicPermissionPrompt.value = true
-                            "মাইক্রোফোনের অনুমতি (Microphone Permission) প্রয়োজন।"
-                        }
                         SpeechRecognizer.ERROR_NO_MATCH,
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "স্পষ্টভাবে শোনা যায়নি স্যার—মাইকে ট্যাপ করে আবার বলুন।"
                         SpeechRecognizer.ERROR_NETWORK,
@@ -385,23 +526,40 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
                         SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "ভয়েস সার্ভিস ব্যস্ত ছিল। ১ সেকেন্ড পর আবার ট্যাপ করুন।"
                         else -> "ভয়েস শোনায় সমস্যা হয়েছে (কোড $error)। আবার চেষ্টা করুন।"
                     }
+                    SamiVoiceService.resumeAfterForegroundCapture()
                 }
             })
-        }
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
-        }
-        runCatching {
-            manualRecognizer?.startListening(intent)
-        }.onFailure {
-            _status.value = "Sleeping"
-            _voiceNotice.value = "মাইক্রোফোন চালু করা যায়নি। পুনরায় চেষ্টা করুন।"
+            manualRecognizer = rec
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1100L)
+            }
+            runCatching {
+                rec.startListening(intent)
+            }.onFailure {
+                if (_handsFreeEnabled.value && !EmergencyStopController.halted.value && consecutiveHardErrors < 5) {
+                    consecutiveHardErrors++
+                    scheduleAutoRestartListening(1000L)
+                } else {
+                    _status.value = "Sleeping"
+                    _voiceNotice.value = "মাইক্রোফোন চালু করা যায়নি। পুনরায় চেষ্টা করুন।"
+                    SamiVoiceService.resumeAfterForegroundCapture()
+                }
+            }
         }
     }
 
     fun stopSpeakingOrAction() {
+        autoRestartJob?.cancel()
+        voiceLaunchJob?.cancel()
         EmergencyStopController.triggerEmergencyStop()
     }
 
@@ -431,6 +589,12 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
     fun setHandsFree(enabled: Boolean) {
         _handsFreeEnabled.value = enabled
         vault.putBoolean(SecureVault.KEY_HANDS_FREE_ENABLED, enabled)
+        if (!enabled) {
+            autoRestartJob?.cancel()
+            SamiVoiceService.resumeAfterForegroundCapture()
+        } else if (_status.value == "Sleeping" && _pendingApproval.value == null && !EmergencyStopController.halted.value) {
+            scheduleAutoRestartListening(180L)
+        }
     }
 
     fun setTtsEnabled(enabled: Boolean) {
@@ -625,7 +789,21 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
             db.conversationDao().insert(ConversationEntity(role = "SAMI", text = msg))
             _status.value = "Sleeping"
             if (_ttsEnabled.value) {
-                voiceOutput.speak(msg, onDone = { _status.value = "Sleeping" })
+                voiceOutput.speak(
+                    msg,
+                    onDone = {
+                        _status.value = "Sleeping"
+                        if (_handsFreeEnabled.value && !EmergencyStopController.halted.value) {
+                            scheduleAutoRestartListening(550L)
+                        } else {
+                            SamiVoiceService.resumeAfterForegroundCapture()
+                        }
+                    }
+                )
+            } else if (_handsFreeEnabled.value && !EmergencyStopController.halted.value) {
+                scheduleAutoRestartListening(450L)
+            } else {
+                SamiVoiceService.resumeAfterForegroundCapture()
             }
         }
     }
@@ -634,6 +812,11 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
         _pendingApproval.value?.onReject?.invoke()
         _pendingApproval.value = null
         _status.value = "Sleeping"
+        if (_handsFreeEnabled.value && !EmergencyStopController.halted.value) {
+            scheduleAutoRestartListening(500L)
+        } else {
+            SamiVoiceService.resumeAfterForegroundCapture()
+        }
     }
 
     fun setTtsRate(rate: Float) {
@@ -644,9 +827,12 @@ class SamiViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        autoRestartJob?.cancel()
+        voiceLaunchJob?.cancel()
         EmergencyStopController.unregisterListener(emergencyListener)
         cameraMonitor.stop()
         runCatching { manualRecognizer?.destroy() }
+        SamiVoiceService.resumeAfterForegroundCapture()
         voiceOutput.shutdown()
         super.onCleared()
     }
